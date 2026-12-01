@@ -148,7 +148,7 @@ describe('add_bot_webhook', () => {
 
   it('describes the events, the confirmation, the variables, the plan and the secrets rule', () => {
     const d = descriptionOf('add_bot_webhook')
-    for (const v of ['action', 'side', 'symbol', 'base', 'quote', 'instrument_id', 'price', 'size', 'notional_usd', 'stop', 'take_profit', 'pnl', 'reason', 'bot_name', 'strategy', 'bot_id', 'event_id', 'timestamp', 'timestamp_ms', 'is_paper', 'source']) {
+    for (const v of ['action', 'side', 'symbol', 'base', 'quote', 'instrument_id', 'price', 'size', 'notional_usd', 'stop', 'take_profit', 'pnl', 'reason', 'bot_name', 'strategy', 'bot_id', 'event_id', 'timestamp', 'timestamp_ms', 'is_paper', 'source', 'price_known', 'action_upper', 'ticker', 'timenow']) {
       expect(d).toContain(`{{${v}}}`)
     }
     expect(d).toContain('{{const.NAME}}')

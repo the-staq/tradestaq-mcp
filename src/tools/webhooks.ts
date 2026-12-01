@@ -35,9 +35,11 @@ const TEMPLATE_HELP =
   'bodyTemplate is a JSON text with {{variables}} that TradeStaq fills in for each event: ' +
   `${TEMPLATE_VARIABLES.map((v) => `{{${v}}}`).join(', ')}. ` +
   'action is enter_long, exit_long, enter_short or exit_short; side is long or short; symbol is like BTC/USDT:USDT, base like BTC, quote like USDT; ' +
-  'instrument_id is the exchange\'s own market id when known (e.g. OKX BTC-USDT-SWAP), else empty; price, size (base units), notional_usd, stop, take_profit are numbers; ' +
+  'instrument_id is OKX\'s own market id (BTC-USDT-SWAP for a perpetual, BTC-USDT for spot) on an OKX bot and empty on every other exchange; price, size (base units), notional_usd, stop, take_profit are numbers; ' +
   'pnl and reason are set on closes only; timestamp is ISO 8601, timestamp_ms is milliseconds; is_paper is true or false; source is strategy, signal, manual, reconcile, bot_deleted or other. ' +
   'price_known tells the receiver whether price is a real fill price. ' +
+  'action_upper is action in capitals (ENTER_LONG, EXIT_LONG, ENTER_SHORT, EXIT_SHORT); ticker is one TradingView-style ticker (BTCUSDT for spot, BTCUSDT.P for a perpetual such as BTC/USDT:USDT; empty if the symbol is not BASE/QUOTE); timenow is the same as timestamp. ' +
+  'An OKX signal-bot alert message works as is: {"action":"{{action_upper}}","instrument":"{{ticker}}","signalToken":"{{secret.OKX_TOKEN}}","timestamp":"{{timenow}}","maxLag":"300","orderType":"market","orderPriceOffset":"","investmentType":"percentage_balance","amount":"100"}. ' +
   'Use {{secret.NAME}} for a token or key from `secrets` (write-only: encrypted, never shown again, filled in only when the request is sent). ' +
   'Use {{const.NAME}} for a fixed, NON-SECRET value from `constants` (constants are stored and shown as plain text: put tokens and keys in `secrets` or `headers`, whose values are encrypted and never shown again). ' +
   'The text must be valid JSON once filled in: put {{variables}} inside quotes for text and bare for numbers (e.g. {"side": "{{side}}", "px": {{price}}}). Unknown variables are rejected. ' +
