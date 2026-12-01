@@ -172,6 +172,7 @@ export const TEMPLATE_VARIABLES = [
   'action', 'side', 'symbol', 'base', 'quote', 'instrument_id', 'price', 'size',
   'notional_usd', 'stop', 'take_profit', 'pnl', 'reason', 'bot_name', 'strategy',
   'bot_id', 'event_id', 'timestamp', 'timestamp_ms', 'is_paper', 'source', 'price_known',
+  'action_upper', 'ticker', 'timenow',
 ] as const
 
 export const MAX_RENDERED_BODY_BYTES = 16 * 1024
@@ -187,12 +188,14 @@ type Scalar = string | number | boolean | null
 /** The server's sample event (a BTC long entry), as template values. */
 function sampleValues(): Record<string, Scalar> {
   const at = new Date()
+  const timestamp = at.toISOString()
   return {
     action: 'enter_long', side: 'long', symbol: 'BTC/USDT:USDT', base: 'BTC', quote: 'USDT',
     instrument_id: 'BTC-USDT-SWAP', price: 67250.5, size: 0.01, notional_usd: 672.51, stop: 65900,
     take_profit: 70000, pnl: null, reason: 'signal', bot_name: 'StormRider BTC', strategy: 'StormRider',
     bot_id: '665f1b7a9b1d4a0012ab1234', event_id: 'open:665f1c2e9b1d4a0012ab34cd',
-    timestamp: at.toISOString(), timestamp_ms: at.getTime(), is_paper: false, source: 'strategy', price_known: true,
+    timestamp, timestamp_ms: at.getTime(), is_paper: false, source: 'strategy', price_known: true,
+    action_upper: 'ENTER_LONG', ticker: 'BTCUSDT.P', timenow: timestamp,
   }
 }
 

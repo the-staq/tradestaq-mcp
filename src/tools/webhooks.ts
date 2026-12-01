@@ -35,13 +35,20 @@ const TEMPLATE_HELP =
   'bodyTemplate is a JSON text with {{variables}} that TradeStaq fills in for each event: ' +
   `${TEMPLATE_VARIABLES.map((v) => `{{${v}}}`).join(', ')}. ` +
   'action is enter_long, exit_long, enter_short or exit_short; side is long or short; symbol is like BTC/USDT:USDT, base like BTC, quote like USDT; ' +
-  'instrument_id is the exchange\'s own market id when known (e.g. OKX BTC-USDT-SWAP), else empty; price, size (base units), notional_usd, stop, take_profit are numbers; ' +
+  'instrument_id is OKX\'s own market id (BTC-USDT-SWAP for a perpetual, BTC-USDT for spot) on an OKX bot and empty on every other exchange and on paper trades; price, size (base units), notional_usd, stop, take_profit are numbers; ' +
   'pnl and reason are set on closes only; timestamp is ISO 8601, timestamp_ms is milliseconds; is_paper is true or false; source is strategy, signal, manual, reconcile, bot_deleted or other. ' +
   'price_known tells the receiver whether price is a real fill price. ' +
+  'action_upper is action in capitals (ENTER_LONG, EXIT_LONG, ENTER_SHORT, EXIT_SHORT); ticker is one TradingView-style ticker (BTCUSDT for spot, BTCUSDT.P for a perpetual such as BTC/USDT:USDT; empty for anything else such as a dated future or an option); timenow is the same as timestamp. ' +
+  'The three new names are not in the default body; use them in your own template. ' +
+  'For an OKX signal bot use TWO destinations, each with the message pasted from the matching Enter or Exit tab of OKX\'s own signal-bot setup (OKX\'s Enter signal takes investmentType percentage_balance, its Exit signal only percentage_position): ' +
+  'an open-only one (onClose false) with {"action":"{{action_upper}}","instrument":"{{ticker}}","signalToken":"{{secret.OKX_TOKEN}}","timestamp":"{{timenow}}","maxLag":"300","orderType":"market","orderPriceOffset":"","investmentType":"percentage_balance","amount":"100"}, ' +
+  'and a close-only one (onOpen false) with the same fields but "investmentType":"percentage_position" and "maxLag":"3600" (advise 2700 to 3600, OKX\'s maximum is 3600): retries alone span about 21 minutes and an exit can also wait for an earlier event, so an exit can reach OKX far more than 300 s after the fill; a retried exit older than maxLag is rejected by OKX while the delivery log can still show it as sent. ' +
+  'With two destinations the ordering hold is per destination, so a delayed exit can arrive after the next entry and close the new position on OKX; a larger maxLag widens that window. ' +
+  'WARNING: test_bot_webhook always sends the sample entry (a BTC long entry dated now), even to a close-only destination (it ignores onOpen and onClose); with an OKX body that is a valid ENTER_LONG at the amount in the body and can place a real trade, and on the close-only destination an ENTER_LONG with percentage_position, which OKX documents only for exits. ' +
   'Use {{secret.NAME}} for a token or key from `secrets` (write-only: encrypted, never shown again, filled in only when the request is sent). ' +
   'Use {{const.NAME}} for a fixed, NON-SECRET value from `constants` (constants are stored and shown as plain text: put tokens and keys in `secrets` or `headers`, whose values are encrypted and never shown again). ' +
   'The text must be valid JSON once filled in: put {{variables}} inside quotes for text and bare for numbers (e.g. {"side": "{{side}}", "px": {{price}}}). Unknown variables are rejected. ' +
-  'Leave bodyTemplate empty to send the default body (every variable as a JSON field). Preview it first with preview_bot_webhook.'
+  'Leave bodyTemplate empty to send the default body (the original 22 fields as JSON: every variable above except action_upper, ticker and timenow). Preview it first with preview_bot_webhook.'
 
 const WEBHOOK_PLAN_NOTE =
   'Needs a TradeStaq plan that includes signal forwarding (the server answers 403 plan_required otherwise; reading, deleting and the delivery log stay open after a downgrade). ' +
