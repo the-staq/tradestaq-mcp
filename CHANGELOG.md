@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
 ### Changed
 - The tool count stated in the README and `package.json` was already out of date (46; the server had 49). It now says 56: the 49 that existed plus the seven webhook tools. The README tool tables list every tool, including 11 that were missing.
 
