@@ -159,6 +159,19 @@ describe('add_bot_webhook', () => {
   })
 })
 
+describe('OKX guidance in the tool description', () => {
+  it('documents separate entry and exit destinations and the test warning, and never says unchanged', () => {
+    const d = descriptionOf('add_bot_webhook')
+    expect(d).toContain('percentage_balance')
+    expect(d).toContain('percentage_position')
+    expect(d).toContain('TWO destinations')
+    expect(d).toContain('can place a real trade')
+    expect(d).toContain('not in the default body')
+    expect(d).toContain('empty on every other exchange and on paper trades')
+    expect(d).not.toMatch(/works as is|unchanged/i)
+  })
+})
+
 describe('update_bot_webhook', () => {
   it('PATCHes only the fields given, once, and a header without a value keeps its stored one', async () => {
     mockApi.mockResolvedValueOnce({ success: true, destination: serverDest({ enabled: true }) })

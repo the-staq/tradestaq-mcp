@@ -166,6 +166,12 @@ describe('webhookProblem: headers, secrets and the create/update difference', ()
 describe('templateProblem: the OKX-compatible variables', () => {
   const OKX = '{"action":"{{action_upper}}","instrument":"{{ticker}}","signalToken":"{{secret.OKX_TOKEN}}","timestamp":"{{timenow}}","maxLag":"300","orderType":"market","orderPriceOffset":"","investmentType":"percentage_balance","amount":"100"}'
 
+  it('the OKX exit message (percentage_position, larger maxLag) validates too', () => {
+    const exit = OKX.replace('percentage_balance', 'percentage_position').replace('"maxLag":"300"', '"maxLag":"1800"')
+    expect(exit).toContain('percentage_position')
+    expect(templateProblem(exit, [], ['OKX_TOKEN'])).toBeUndefined()
+  })
+
   it('lists action_upper, ticker and timenow as known variables', () => {
     for (const v of ['action_upper', 'ticker', 'timenow']) expect(TEMPLATE_VARIABLES).toContain(v)
   })
