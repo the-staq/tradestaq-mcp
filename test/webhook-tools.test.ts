@@ -148,7 +148,7 @@ describe('add_bot_webhook', () => {
 
   it('describes the events, the confirmation, the variables, the plan and the secrets rule', () => {
     const d = descriptionOf('add_bot_webhook')
-    for (const v of ['action', 'side', 'symbol', 'base', 'quote', 'instrument_id', 'price', 'size', 'notional_usd', 'stop', 'take_profit', 'pnl', 'reason', 'bot_name', 'strategy', 'bot_id', 'event_id', 'timestamp', 'timestamp_ms', 'is_paper', 'source']) {
+    for (const v of ['action', 'side', 'symbol', 'base', 'quote', 'instrument_id', 'price', 'size', 'notional_usd', 'stop', 'take_profit', 'pnl', 'reason', 'bot_name', 'strategy', 'bot_id', 'event_id', 'timestamp', 'timestamp_ms', 'is_paper', 'source', 'price_known', 'action_upper', 'ticker', 'timenow']) {
       expect(d).toContain(`{{${v}}}`)
     }
     expect(d).toContain('{{const.NAME}}')
@@ -156,6 +156,28 @@ describe('add_bot_webhook', () => {
     expect(d).toContain('confirm the URL')
     expect(d).toContain('paste a secret')
     expect(d).toContain('includePaper')
+  })
+})
+
+describe('OKX guidance in the tool description', () => {
+  it('documents separate entry and exit destinations and the test warning, and never says unchanged', () => {
+    const d = descriptionOf('add_bot_webhook')
+    expect(d).toContain('percentage_balance')
+    expect(d).toContain('percentage_position')
+    // the close-only guidance specifically, not just the words anywhere
+    expect(d).toContain('a close-only one (onOpen false)')
+    expect(d).toContain('"investmentType":"percentage_position" and "maxLag":"3600"')
+    expect(d).toContain('2700 to 3600')
+    expect(d).toContain('rejected by OKX while the delivery log can still show it as sent')
+    expect(d).toContain('a delayed exit can arrive after the next entry')
+    expect(d).toContain('an open-only one (onClose false)')
+    expect(d).toContain('even to a close-only destination (it ignores onOpen and onClose)')
+    expect(d).toContain('the original 22 fields')
+    expect(d).toContain('TWO destinations')
+    expect(d).toContain('can place a real trade')
+    expect(d).toContain('not in the default body')
+    expect(d).toContain('empty on every other exchange and on paper trades')
+    expect(d).not.toMatch(/works as is|unchanged/i)
   })
 })
 

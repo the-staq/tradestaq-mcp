@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isBlockedAddress, isOwnHost, templateProblem, urlProblem } from '../src/tools/webhook-rules.js'
+import { TEMPLATE_VARIABLES, isBlockedAddress, isOwnHost, templateProblem, urlProblem } from '../src/tools/webhook-rules.js'
 import { webhookProblem, webhooksProblem } from '../src/tools/webhooks.js'
 
 // The server's save-time rules (mfanya-client src/lib/outgoing-webhooks, v0.30.0.0), copied so
@@ -160,5 +160,31 @@ describe('webhookProblem: headers, secrets and the create/update difference', ()
     expect(webhookProblem({ bodyTemplate: hook.bodyTemplate })).toBeUndefined()
     // but still checks JSON
     expect(webhookProblem({ bodyTemplate: '{"t":"{{const.TOK}}",}' })).toContain('not valid JSON')
+  })
+})
+
+describe('templateProblem: the OKX-compatible variables', () => {
+  const OKX = '{"action":"{{action_upper}}","instrument":"{{ticker}}","signalToken":"{{secret.OKX_TOKEN}}","timestamp":"{{timenow}}","maxLag":"300","orderType":"market","orderPriceOffset":"","investmentType":"percentage_balance","amount":"100"}'
+
+  it('the OKX exit message (percentage_position, larger maxLag) validates too', () => {
+    const exit = OKX.replace('percentage_balance', 'percentage_position').replace('"maxLag":"300"', '"maxLag":"1800"')
+    expect(exit).toContain('percentage_position')
+    expect(templateProblem(exit, [], ['OKX_TOKEN'])).toBeUndefined()
+  })
+
+  it('lists action_upper, ticker and timenow as known variables', () => {
+    for (const v of ['action_upper', 'ticker', 'timenow']) expect(TEMPLATE_VARIABLES).toContain(v)
+  })
+
+  it('accepts OKX\'s alert message unchanged (with the secret defined), bare and quoted', () => {
+    expect(templateProblem(OKX, [], ['OKX_TOKEN'])).toBeUndefined()
+    expect(templateProblem('{"a":{{action_upper}},"t":{{ticker}},"n":{{timenow}}}', [], [])).toBeUndefined()
+  })
+
+  it('still refuses unknown names, including near-misses and the variables that were decided against', () => {
+    for (const bad of ['action_lower', 'Ticker', 'time_now', 'market_position', 'prev_market_position']) {
+      expect(templateProblem(`{"a":"{{${bad}}}"}`, [], [])).toContain('unknown variable')
+    }
+    expect(templateProblem(OKX, [], [])).toContain('secrets has no "OKX_TOKEN"')
   })
 })
