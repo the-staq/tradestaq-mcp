@@ -28,6 +28,16 @@ async function jsonOf(result: any) {
   return JSON.parse(result.content[0].text)
 }
 
+// Strategy and backtest IDs in the shape the server gives them (MongoDB ObjectIds).
+const STRATEGY_1 = '6a1000000000000000000001'
+const STRATEGY_2 = '6a1000000000000000000002'
+const STRATEGY_3 = '6a1000000000000000000003'
+const STRATEGY_4 = '6a1000000000000000000004'
+const JOB_5 = '6b1000000000000000000005'
+const JOB_6 = '6b1000000000000000000006'
+const BACKTEST_7 = '6b1000000000000000000007'
+const BACKTEST_8 = '6b1000000000000000000008'
+
 // The real backtest completion metrics: GET /api/backtests/:id returns them
 // flat under `metrics`, keyed totalReturnPercent/maxDrawdownPercent/etc --
 // not nested in a `results` wrapper (that field never exists) and not keyed
@@ -56,7 +66,7 @@ describe('what_if_backtest', () => {
       .mockResolvedValueOnce({ status: 'completed', metrics: REAL_METRICS }) // poll
 
     const handler = getToolHandler('what_if_backtest')
-    const promise = handler({ strategyId: 's1', symbol: 'ETH/USDT:USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
+    const promise = handler({ strategyId: STRATEGY_1, symbol: 'ETH/USDT:USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
     await vi.advanceTimersByTimeAsync(3000)
     const result = await promise
 
@@ -79,7 +89,7 @@ describe('what_if_backtest', () => {
       .mockResolvedValueOnce({ status: 'completed', metrics: {} })
 
     const handler = getToolHandler('what_if_backtest')
-    const promise = handler({ strategyId: 's2', symbol: 'BTC/USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
+    const promise = handler({ strategyId: STRATEGY_2, symbol: 'BTC/USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
     await vi.advanceTimersByTimeAsync(3000)
     await promise
 
@@ -94,7 +104,7 @@ describe('what_if_backtest', () => {
       .mockResolvedValueOnce({ status: 'completed', metrics: {} })
 
     const handler = getToolHandler('what_if_backtest')
-    const promise = handler({ strategyId: 's3', symbol: 'BTC/USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
+    const promise = handler({ strategyId: STRATEGY_3, symbol: 'BTC/USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
     await vi.advanceTimersByTimeAsync(3000)
     const result = await promise
 
@@ -109,7 +119,7 @@ describe('what_if_backtest', () => {
       .mockResolvedValueOnce({ status: 'failed', error: 'Strategy code threw an error' })
 
     const handler = getToolHandler('what_if_backtest')
-    const promise = handler({ strategyId: 's4', symbol: 'BTC/USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
+    const promise = handler({ strategyId: STRATEGY_4, symbol: 'BTC/USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
     await vi.advanceTimersByTimeAsync(3000)
     const result = await promise
 
@@ -123,7 +133,7 @@ describe('get_backtest_results', () => {
     mockApi.mockResolvedValueOnce({ status: 'completed', metrics: REAL_METRICS })
 
     const handler = getToolHandler('get_backtest_results')
-    const result = await handler({ jobId: 'job-5' })
+    const result = await handler({ jobId: JOB_5 })
 
     const body = await jsonOf(result)
     expect(body.status).toBe('completed')
@@ -134,7 +144,7 @@ describe('get_backtest_results', () => {
     mockApi.mockResolvedValueOnce({ status: 'running' })
 
     const handler = getToolHandler('get_backtest_results')
-    const result = await handler({ jobId: 'job-6' })
+    const result = await handler({ jobId: JOB_6 })
 
     expect(result.content[0].text).toContain('running')
   })
@@ -145,18 +155,18 @@ describe('export_backtest', () => {
     mockApi.mockResolvedValueOnce({ status: 'completed', metrics: REAL_METRICS })
 
     const handler = getToolHandler('export_backtest')
-    const result = await handler({ id: 'bt-7' })
+    const result = await handler({ id: BACKTEST_7 })
 
     const body = await jsonOf(result)
     expect(body.metrics).toEqual(REAL_METRICS)
-    expect(body.exportLinks).toEqual({ csv: '/api/backtests/bt-7/export/csv', pdf: '/api/backtests/bt-7/export/pdf' })
+    expect(body.exportLinks).toEqual({ csv: `/api/backtests/${BACKTEST_7}/export/csv`, pdf: `/api/backtests/${BACKTEST_7}/export/pdf` })
   })
 
   it('refuses to export a backtest that has not completed', async () => {
     mockApi.mockResolvedValueOnce({ status: 'running' })
 
     const handler = getToolHandler('export_backtest')
-    const result = await handler({ id: 'bt-8' })
+    const result = await handler({ id: BACKTEST_8 })
 
     expect(result.content[0].text).toContain('not completed yet');
   })

@@ -3,6 +3,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { registerStrategyTools } from '../src/tools/strategy.js'
 import { ApiError } from '../src/api.js'
 
+// Strategy IDs in the shape the server gives them (MongoDB ObjectIds).
+const OWN_STRATEGY = '6a2000000000000000000001'
+const MARKET_STRATEGY = '6a2000000000000000000002'
+
 const { mockApi } = vi.hoisted(() => ({ mockApi: vi.fn() }))
 vi.mock('../src/api.js', async () => {
   const actual = await vi.importActual<typeof import('../src/api.js')>('../src/api.js')
@@ -36,23 +40,23 @@ describe('list_strategies', () => {
     // read `data.strategies || data.docs`, neither of which exists on this
     // shape, so owned:true always returned an empty list regardless of how
     // many strategies the user actually owned.
-    mockApi.mockResolvedValue({ data: [{ id: 's1', name: 'My Strategy', market: 'spot', status: 'live' }] })
+    mockApi.mockResolvedValue({ data: [{ id: OWN_STRATEGY, name: 'My Strategy', market: 'spot', status: 'live' }] })
 
     const handler = getToolHandler('list_strategies')
     const result = await handler({ owned: true, limit: 50 })
 
     expect(await jsonOf(result)).toEqual([
-      expect.objectContaining({ id: 's1', name: 'My Strategy', status: 'live' }),
+      expect.objectContaining({ id: OWN_STRATEGY, name: 'My Strategy', status: 'live' }),
     ])
   })
 
   it('owned:false reads the marketplace endpoint\'s real { docs: [...] } shape', async () => {
-    mockApi.mockResolvedValue({ docs: [{ id: 'm1', name: 'GhostRider', market: 'both' }] })
+    mockApi.mockResolvedValue({ docs: [{ id: MARKET_STRATEGY, name: 'GhostRider', market: 'both' }] })
 
     const handler = getToolHandler('list_strategies')
     const result = await handler({ owned: false, limit: 50 })
 
-    expect(await jsonOf(result)).toEqual([expect.objectContaining({ id: 'm1', name: 'GhostRider' })])
+    expect(await jsonOf(result)).toEqual([expect.objectContaining({ id: MARKET_STRATEGY, name: 'GhostRider' })])
   })
 
   it('forwards market/category/search/sort/limit to the marketplace endpoint with marketplace=true', async () => {
@@ -91,7 +95,7 @@ describe('get_strategy', () => {
   it('reads the owner-authoritative endpoint first, including code and resolved parameterGroups', async () => {
     mockApi.mockResolvedValue({
       data: {
-        id: 's1', name: 'My Strategy', market: 'spot', category: 'custom', status: 'draft',
+        id: OWN_STRATEGY, name: 'My Strategy', market: 'spot', category: 'custom', status: 'draft',
         code: 'td.strategy.enterLong()',
         dcaConfig: { enabled: false },
         primaryTimeframe: '1h',
@@ -100,9 +104,9 @@ describe('get_strategy', () => {
     })
 
     const handler = getToolHandler('get_strategy')
-    const result = await handler({ id: 's1' })
+    const result = await handler({ id: OWN_STRATEGY })
 
-    expect(mockApi).toHaveBeenCalledWith('/api/user-strategies/s1')
+    expect(mockApi).toHaveBeenCalledWith(`/api/user-strategies/${OWN_STRATEGY}`)
     const body = await jsonOf(result)
     expect(body.code).toBe('td.strategy.enterLong()')
     expect(body.timeframe).toBe('1h')
@@ -116,17 +120,17 @@ describe('get_strategy', () => {
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
       .mockResolvedValueOnce({
         doc: {
-          id: 'm1', name: 'GhostRider', market: 'both', dcaConfig: { enabled: true },
+          id: MARKET_STRATEGY, name: 'GhostRider', market: 'both', dcaConfig: { enabled: true },
           // Marketplace route strips code entirely for a non-author (route.ts: code: undefined).
           latestVersion: { semanticVersion: '1.2.0', requiredIndicators: ['rsi'], parameterGroups: [] },
         },
       })
 
     const handler = getToolHandler('get_strategy')
-    const result = await handler({ id: 'm1' })
+    const result = await handler({ id: MARKET_STRATEGY })
 
-    expect(mockApi).toHaveBeenNthCalledWith(1, '/api/user-strategies/m1')
-    expect(mockApi).toHaveBeenNthCalledWith(2, '/api/tradedroid/strategies/m1')
+    expect(mockApi).toHaveBeenNthCalledWith(1, `/api/user-strategies/${MARKET_STRATEGY}`)
+    expect(mockApi).toHaveBeenNthCalledWith(2, `/api/tradedroid/strategies/${MARKET_STRATEGY}`)
     const body = await jsonOf(result)
     expect(body.code).toBeUndefined()
     expect(body.version).toBe('1.2.0')
@@ -137,12 +141,12 @@ describe('get_strategy', () => {
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
       .mockResolvedValueOnce({
         doc: {
-          id: 'm1', name: 'GhostRider',
+          id: MARKET_STRATEGY, name: 'GhostRider',
           latestVersion: { semanticVersion: '1.2.0', validationConfig: { timeframe: '4h' }, parameterGroups: [] },
         },
       })
 
-    const result = await getToolHandler('get_strategy')({ id: 'm1' })
+    const result = await getToolHandler('get_strategy')({ id: MARKET_STRATEGY })
 
     expect((await jsonOf(result)).timeframe).toBe('4h')
   })
@@ -151,12 +155,12 @@ describe('get_strategy', () => {
     mockApi
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
       .mockResolvedValueOnce({
-        doc: { id: 'm1', name: 'GhostRider', latestVersion: { semanticVersion: '1.2.0', parameterGroups: [] } },
+        doc: { id: MARKET_STRATEGY, name: 'GhostRider', latestVersion: { semanticVersion: '1.2.0', parameterGroups: [] } },
         primaryTimeframe: '1d',
         parameterGroups: [],
       })
 
-    const result = await getToolHandler('get_strategy')({ id: 'm1' })
+    const result = await getToolHandler('get_strategy')({ id: MARKET_STRATEGY })
 
     const body = await jsonOf(result)
     expect(body.timeframe).toBe('1d')
@@ -167,11 +171,11 @@ describe('get_strategy', () => {
     mockApi
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
       .mockResolvedValueOnce({
-        doc: { id: 'm1', name: 'GhostRider', latestVersion: { validationConfig: { timeframe: '4h' } } },
+        doc: { id: MARKET_STRATEGY, name: 'GhostRider', latestVersion: { validationConfig: { timeframe: '4h' } } },
         primaryTimeframe: '1h',
       })
 
-    const result = await getToolHandler('get_strategy')({ id: 'm1' })
+    const result = await getToolHandler('get_strategy')({ id: MARKET_STRATEGY })
 
     expect((await jsonOf(result)).timeframe).toBe('1h')
   })
@@ -180,11 +184,11 @@ describe('get_strategy', () => {
     mockApi
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
       .mockResolvedValueOnce({
-        doc: { id: 'm1', name: 'GhostRider', latestVersion: { validationConfig: { timeframe: '4h' } } },
+        doc: { id: MARKET_STRATEGY, name: 'GhostRider', latestVersion: { validationConfig: { timeframe: '4h' } } },
         primaryTimeframe: null,
       })
 
-    const result = await getToolHandler('get_strategy')({ id: 'm1' })
+    const result = await getToolHandler('get_strategy')({ id: MARKET_STRATEGY })
 
     expect((await jsonOf(result)).timeframe).toBe('4h')
   })
@@ -192,19 +196,19 @@ describe('get_strategy', () => {
   it('non-owned: neither field present leaves timeframe unset', async () => {
     mockApi
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
-      .mockResolvedValueOnce({ doc: { id: 'm1', name: 'GhostRider', latestVersion: {} }, primaryTimeframe: null })
+      .mockResolvedValueOnce({ doc: { id: MARKET_STRATEGY, name: 'GhostRider', latestVersion: {} }, primaryTimeframe: null })
 
-    const result = await getToolHandler('get_strategy')({ id: 'm1' })
+    const result = await getToolHandler('get_strategy')({ id: MARKET_STRATEGY })
 
     expect((await jsonOf(result)).timeframe).toBeUndefined()
   })
 
   it('owner: primaryTimeframe on the doc is used even when a validationConfig is also present', async () => {
     mockApi.mockResolvedValue({
-      data: { id: 's1', name: 'Mine', primaryTimeframe: '15m', validationConfig: { timeframe: '4h' }, parameterGroups: [] },
+      data: { id: OWN_STRATEGY, name: 'Mine', primaryTimeframe: '15m', validationConfig: { timeframe: '4h' }, parameterGroups: [] },
     })
 
-    const result = await getToolHandler('get_strategy')({ id: 's1' })
+    const result = await getToolHandler('get_strategy')({ id: OWN_STRATEGY })
 
     expect((await jsonOf(result)).timeframe).toBe('15m')
   })
@@ -212,10 +216,10 @@ describe('get_strategy', () => {
   it('falls back on a 404 the same way as a 403', async () => {
     mockApi
       .mockRejectedValueOnce(new ApiError(404, 'HTTP_404', 'Not Found', false))
-      .mockResolvedValueOnce({ doc: { id: 'm1', name: 'GhostRider' } })
+      .mockResolvedValueOnce({ doc: { id: MARKET_STRATEGY, name: 'GhostRider' } })
 
     const handler = getToolHandler('get_strategy')
-    await handler({ id: 'm1' })
+    await handler({ id: MARKET_STRATEGY })
 
     expect(mockApi).toHaveBeenCalledTimes(2)
   })
@@ -224,7 +228,7 @@ describe('get_strategy', () => {
     mockApi.mockRejectedValueOnce(new ApiError(500, 'HTTP_500', 'Internal error', true))
 
     const handler = getToolHandler('get_strategy')
-    const result = await handler({ id: 's1' })
+    const result = await handler({ id: OWN_STRATEGY })
 
     expect(mockApi).toHaveBeenCalledTimes(1)
     expect(result.isError).toBe(true)
@@ -233,43 +237,43 @@ describe('get_strategy', () => {
 
 describe('update_strategy', () => {
   it('PATCHes only the fields provided, and reads the real { data: ... } response shape', async () => {
-    mockApi.mockResolvedValue({ data: { id: 's1', name: 'New Name', status: 'draft', latestVersion: 'v2', stableVersion: 'v1' } })
+    mockApi.mockResolvedValue({ data: { id: OWN_STRATEGY, name: 'New Name', status: 'draft', latestVersion: 'v2', stableVersion: 'v1' } })
 
     const handler = getToolHandler('update_strategy')
-    const result = await handler({ id: 's1', name: 'New Name' })
+    const result = await handler({ id: OWN_STRATEGY, name: 'New Name' })
 
-    expect(mockApi).toHaveBeenCalledWith('/api/user-strategies/s1', { method: 'PATCH', body: { name: 'New Name' } })
+    expect(mockApi).toHaveBeenCalledWith(`/api/user-strategies/${OWN_STRATEGY}`, { method: 'PATCH', body: { name: 'New Name' } })
     expect(await jsonOf(result)).toEqual({
-      id: 's1', name: 'New Name', status: 'draft', latestVersion: 'v2', stableVersion: 'v1',
+      id: OWN_STRATEGY, name: 'New Name', status: 'draft', latestVersion: 'v2', stableVersion: 'v1',
       message: 'Strategy updated.',
     })
   })
 
   it('sends code changes and notes they land on a draft, not the live version', async () => {
-    mockApi.mockResolvedValue({ data: { id: 's1', name: 'My Strategy', status: 'live', latestVersion: 'v3', stableVersion: 'v1' } })
+    mockApi.mockResolvedValue({ data: { id: OWN_STRATEGY, name: 'My Strategy', status: 'live', latestVersion: 'v3', stableVersion: 'v1' } })
 
     const handler = getToolHandler('update_strategy')
-    const result = await handler({ id: 's1', code: 'td.strategy.enterLong()' })
+    const result = await handler({ id: OWN_STRATEGY, code: 'td.strategy.enterLong()' })
 
-    expect(mockApi).toHaveBeenCalledWith('/api/user-strategies/s1', { method: 'PATCH', body: { code: 'td.strategy.enterLong()' } })
+    expect(mockApi).toHaveBeenCalledWith(`/api/user-strategies/${OWN_STRATEGY}`, { method: 'PATCH', body: { code: 'td.strategy.enterLong()' } })
     const body = await jsonOf(result)
     expect(body.message).toContain('draft version');
   })
 
   it('forwards a status transition request', async () => {
-    mockApi.mockResolvedValue({ data: { id: 's1', status: 'testing' } })
+    mockApi.mockResolvedValue({ data: { id: OWN_STRATEGY, status: 'testing' } })
 
     const handler = getToolHandler('update_strategy')
-    await handler({ id: 's1', status: 'testing' })
+    await handler({ id: OWN_STRATEGY, status: 'testing' })
 
-    expect(mockApi).toHaveBeenCalledWith('/api/user-strategies/s1', { method: 'PATCH', body: { status: 'testing' } })
+    expect(mockApi).toHaveBeenCalledWith(`/api/user-strategies/${OWN_STRATEGY}`, { method: 'PATCH', body: { status: 'testing' } })
   })
 
   it('surfaces an invalid status transition as a real ApiError instead of a generic failure', async () => {
     mockApi.mockRejectedValue(new ApiError(400, 'HTTP_400', "Cannot change status from 'draft' to 'listed'", false))
 
     const handler = getToolHandler('update_strategy')
-    const result = await handler({ id: 's1', status: 'listed' })
+    const result = await handler({ id: OWN_STRATEGY, status: 'listed' })
 
     expect(result.isError).toBe(true)
     const body = JSON.parse(result.content[0].text)
@@ -287,14 +291,14 @@ describe('list_strategy_versions', () => {
         ],
       })
       .mockResolvedValueOnce({
-        data: { id: 's1', name: 'InfinityGrid', stableVersion: 'v1', latestVersion: 'v2' },
+        data: { id: OWN_STRATEGY, name: 'InfinityGrid', stableVersion: 'v1', latestVersion: 'v2' },
       })
 
     const handler = getToolHandler('list_strategy_versions')
-    const result = await handler({ id: 's1' })
+    const result = await handler({ id: OWN_STRATEGY })
 
-    expect(mockApi).toHaveBeenNthCalledWith(1, '/api/tradedroid/strategies/s1/versions')
-    expect(mockApi).toHaveBeenNthCalledWith(2, '/api/user-strategies/s1')
+    expect(mockApi).toHaveBeenNthCalledWith(1, `/api/tradedroid/strategies/${OWN_STRATEGY}/versions`)
+    expect(mockApi).toHaveBeenNthCalledWith(2, `/api/user-strategies/${OWN_STRATEGY}`)
     const body = await jsonOf(result)
     expect(body.versions).toEqual([
       expect.objectContaining({ id: 'v2', version: '1.0.1', validationStatus: 'pending', channel: 'latest' }),
@@ -305,10 +309,10 @@ describe('list_strategy_versions', () => {
   it('handles stableVersion/latestVersion coming back as populated objects, not just raw IDs', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [{ id: 'v1', semanticVersion: '1.0.0', validationStatus: 'passed' }] })
-      .mockResolvedValueOnce({ data: { id: 's1', stableVersion: { id: 'v1', code: '...' } } })
+      .mockResolvedValueOnce({ data: { id: OWN_STRATEGY, stableVersion: { id: 'v1', code: '...' } } })
 
     const handler = getToolHandler('list_strategy_versions')
-    const result = await handler({ id: 's1' })
+    const result = await handler({ id: OWN_STRATEGY })
 
     const body = await jsonOf(result)
     expect(body.versions[0].channel).toBe('stable')
@@ -317,10 +321,10 @@ describe('list_strategy_versions', () => {
   it('defaults validationStatus to pending when the version doc omits it', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [{ id: 'v1', semanticVersion: '1.0.0' }] })
-      .mockResolvedValueOnce({ data: { id: 's1' } })
+      .mockResolvedValueOnce({ data: { id: OWN_STRATEGY } })
 
     const handler = getToolHandler('list_strategy_versions')
-    const result = await handler({ id: 's1' })
+    const result = await handler({ id: OWN_STRATEGY })
 
     const body = await jsonOf(result)
     expect(body.versions[0].validationStatus).toBe('pending')
@@ -333,9 +337,9 @@ describe('validate_strategy_version', () => {
     mockApi.mockResolvedValue({ success: true, status: 'running', versionId: 'v2', message: 'Validation started. Poll /api/user-strategies/[id]/validation-status for progress.' })
 
     const handler = getToolHandler('validate_strategy_version')
-    const result = await handler({ id: 's1', exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' })
+    const result = await handler({ id: OWN_STRATEGY, exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' })
 
-    expect(mockApi).toHaveBeenCalledWith('/api/user-strategies/s1/validate', { method: 'POST', body: { exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' } })
+    expect(mockApi).toHaveBeenCalledWith(`/api/user-strategies/${OWN_STRATEGY}/validate`, { method: 'POST', body: { exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' } })
     const body = await jsonOf(result)
     expect(body.versionId).toBe('v2')
     expect(body.status).toBe('running')
@@ -345,7 +349,7 @@ describe('validate_strategy_version', () => {
     mockApi.mockResolvedValue({ versionId: 'v2' })
 
     const handler = getToolHandler('validate_strategy_version')
-    const result = await handler({ id: 's1', exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' })
+    const result = await handler({ id: OWN_STRATEGY, exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' })
 
     const body = await jsonOf(result)
     expect(body.status).toBe('running')
@@ -356,7 +360,7 @@ describe('validate_strategy_version', () => {
     mockApi.mockRejectedValue(new ApiError(403, 'HTTP_403', 'Forbidden', false))
 
     const handler = getToolHandler('validate_strategy_version')
-    const result = await handler({ id: 's1', exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' })
+    const result = await handler({ id: OWN_STRATEGY, exchangeId: 'ex1', symbol: 'ETH/USDT:USDT' })
 
     expect(result.isError).toBe(true)
   })
@@ -367,9 +371,9 @@ describe('promote_strategy_version', () => {
     mockApi.mockResolvedValue({ success: true, message: 'Version promoted to stable' })
 
     const handler = getToolHandler('promote_strategy_version')
-    const result = await handler({ id: 's1', versionId: 'v2', channel: 'stable' })
+    const result = await handler({ id: OWN_STRATEGY, versionId: 'v2', channel: 'stable' })
 
-    expect(mockApi).toHaveBeenCalledWith('/api/tradedroid/strategies/s1/versions/promote', { method: 'POST', body: { versionId: 'v2', channel: 'stable' } })
+    expect(mockApi).toHaveBeenCalledWith(`/api/tradedroid/strategies/${OWN_STRATEGY}/versions/promote`, { method: 'POST', body: { versionId: 'v2', channel: 'stable' } })
     const body = await jsonOf(result)
     expect(body.success).toBe(true)
     expect(body.message).toBe('Version promoted to stable')
@@ -379,7 +383,7 @@ describe('promote_strategy_version', () => {
     mockApi.mockRejectedValue(new ApiError(400, 'HTTP_400', 'Cannot promote to stable: version must pass validation first', false))
 
     const handler = getToolHandler('promote_strategy_version')
-    const result = await handler({ id: 's1', versionId: 'v2', channel: 'stable' })
+    const result = await handler({ id: OWN_STRATEGY, versionId: 'v2', channel: 'stable' })
 
     expect(result.isError).toBe(true)
     const body = JSON.parse(result.content[0].text)
@@ -390,8 +394,8 @@ describe('promote_strategy_version', () => {
     mockApi.mockResolvedValue({ success: true, message: 'Version promoted to beta' })
 
     const handler = getToolHandler('promote_strategy_version')
-    await handler({ id: 's1', versionId: 'v2', channel: 'beta' })
+    await handler({ id: OWN_STRATEGY, versionId: 'v2', channel: 'beta' })
 
-    expect(mockApi).toHaveBeenCalledWith('/api/tradedroid/strategies/s1/versions/promote', { method: 'POST', body: { versionId: 'v2', channel: 'beta' } })
+    expect(mockApi).toHaveBeenCalledWith(`/api/tradedroid/strategies/${OWN_STRATEGY}/versions/promote`, { method: 'POST', body: { versionId: 'v2', channel: 'beta' } })
   })
 })

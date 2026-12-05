@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { api } from '../api.js'
 import { jsonResult, withErrorHandling } from '../helpers.js'
+import { pathId, pathIdSchema } from '../path-id.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
 export function registerCopyTradingTools(server: McpServer) {
@@ -45,12 +46,12 @@ export function registerCopyTradingTools(server: McpServer) {
     'follow_trader',
     'Subscribe to copy a top trader\'s trades. WARNING: This commits capital to copy trading.',
     {
-      masterId: z.string().describe('ID of the trader to follow'),
+      masterId: pathIdSchema().describe('ID of the trader to follow'),
       exchangeId: z.string().describe('Your exchange account to trade on'),
       multiplier: z.number().min(0.1).max(10).default(1).describe('Trade size multiplier relative to the master\'s trades'),
     },
     withErrorHandling(async ({ masterId, exchangeId, multiplier }) => {
-      const data = await api<any>(`/api/masters/${masterId}/subscribe`, {
+      const data = await api<any>(`/api/masters/${pathId(masterId, 'id', 'masterId')}/subscribe`, {
         method: 'POST',
         body: { exchangeId, multiplier },
       })

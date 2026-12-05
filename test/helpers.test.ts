@@ -9,6 +9,13 @@ vi.mock('../src/api.js', async () => {
 import { errorResult, jsonResult, withErrorHandling, resolveStrategyName } from '../src/helpers.js'
 import { ApiError } from '../src/api.js'
 
+// Strategy IDs in the shape the server gives them (MongoDB ObjectIds).
+const STRATEGY_1 = '6a1000000000000000000001'
+const STRATEGY_2 = '6a1000000000000000000002'
+const STRATEGY_3 = '6a1000000000000000000003'
+const STRATEGY_4 = '6a1000000000000000000004'
+const STRATEGY_5 = '6a1000000000000000000005'
+
 beforeEach(() => {
   vi.clearAllMocks()
 })
@@ -85,10 +92,10 @@ describe('resolveStrategyName', () => {
   it('returns the name from the owner-authoritative endpoint', async () => {
     mockApi.mockResolvedValueOnce({ data: { name: 'GridRunner' } })
 
-    const name = await resolveStrategyName('s1')
+    const name = await resolveStrategyName(STRATEGY_1)
 
     expect(name).toBe('GridRunner')
-    expect(mockApi).toHaveBeenCalledWith('/api/user-strategies/s1')
+    expect(mockApi).toHaveBeenCalledWith(`/api/user-strategies/${STRATEGY_1}`)
   })
 
   it('falls back to the marketplace endpoint on a 403 (not the owner)', async () => {
@@ -96,11 +103,11 @@ describe('resolveStrategyName', () => {
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
       .mockResolvedValueOnce({ doc: { name: 'GhostRider' } })
 
-    const name = await resolveStrategyName('s2')
+    const name = await resolveStrategyName(STRATEGY_2)
 
     expect(name).toBe('GhostRider')
-    expect(mockApi).toHaveBeenNthCalledWith(1, '/api/user-strategies/s2')
-    expect(mockApi).toHaveBeenNthCalledWith(2, '/api/tradedroid/strategies/s2')
+    expect(mockApi).toHaveBeenNthCalledWith(1, `/api/user-strategies/${STRATEGY_2}`)
+    expect(mockApi).toHaveBeenNthCalledWith(2, `/api/tradedroid/strategies/${STRATEGY_2}`)
   })
 
   it('falls back to the marketplace endpoint on a 404', async () => {
@@ -108,7 +115,7 @@ describe('resolveStrategyName', () => {
       .mockRejectedValueOnce(new ApiError(404, 'HTTP_404', 'Not Found', false))
       .mockResolvedValueOnce({ doc: { name: 'Crowd Fade' } })
 
-    const name = await resolveStrategyName('s3')
+    const name = await resolveStrategyName(STRATEGY_3)
 
     expect(name).toBe('Crowd Fade')
   })
@@ -118,17 +125,17 @@ describe('resolveStrategyName', () => {
       .mockRejectedValueOnce(new ApiError(404, 'HTTP_404', 'Not Found', false))
       .mockRejectedValueOnce(new ApiError(404, 'HTTP_404', 'Not Found', false))
 
-    const name = await resolveStrategyName('s4')
+    const name = await resolveStrategyName(STRATEGY_4)
 
-    expect(name).toBe('s4')
+    expect(name).toBe(STRATEGY_4)
   })
 
   it('falls back to the raw ID when the owner lookup throws a non-403/404 error', async () => {
     mockApi.mockRejectedValueOnce(new ApiError(500, 'HTTP_500', 'Internal error', true))
 
-    const name = await resolveStrategyName('s5')
+    const name = await resolveStrategyName(STRATEGY_5)
 
-    expect(name).toBe('s5')
+    expect(name).toBe(STRATEGY_5)
     expect(mockApi).toHaveBeenCalledTimes(1)
   })
 })

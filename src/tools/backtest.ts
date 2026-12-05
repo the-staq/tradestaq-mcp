@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { api, ApiError } from '../api.js'
 import { jsonResult, withErrorHandling, resolveStrategyName } from '../helpers.js'
+import { pathId, pathIdSchema } from '../path-id.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
 // GET /api/backtests/:id returns the real metrics flat under `metrics`, not
@@ -23,13 +24,15 @@ function extractMetrics(result: any) {
 export function registerBacktestTools(server: McpServer) {
 
   server.tool('what_if_backtest', 'Run a backtest on a strategy. Async, may take 30-120 seconds. Returns full performance metrics.', {
-    strategyId: z.string().describe('Strategy ID to backtest'),
+    strategyId: pathIdSchema().describe('Strategy ID to backtest'),
     symbol: z.string().default('BTC/USDT'),
     exchange: z.string().describe('Exchange account ID (use list_exchanges to find)'),
     timeframe: z.string().default('1h').describe('Candle timeframe (e.g. 1h, 4h, 1d)'),
     period: z.enum(['1m', '3m', '6m', '1y']).default('3m'),
     initialBalance: z.number().default(10000),
   }, withErrorHandling(async ({ strategyId, symbol, exchange: exchangeId, timeframe, period, initialBalance }) => {
+    // Refused before the name lookup and the backtest request.
+    pathId(strategyId, 'id', 'strategyId')
     const now = new Date()
     const months: Record<string, number> = { '1m': 1, '3m': 3, '6m': 6, '1y': 12 }
     const startDate = new Date(now)
@@ -47,6 +50,7 @@ export function registerBacktestTools(server: McpServer) {
       timeout: 15_000,
     })
 
+    // The server's own ID for the backtest it just queued (used as is in the path below).
     const jobId = job.id || job.jobId || job._id
     if (!jobId) return { content: [{ type: 'text' as const, text: 'Backtest started but no job ID returned.' }] }
 
@@ -80,9 +84,9 @@ export function registerBacktestTools(server: McpServer) {
   }))
 
   server.tool('get_backtest_results', 'Check status/results of a previously started backtest.', {
-    jobId: z.string().describe('Backtest job ID'),
+    jobId: pathIdSchema().describe('Backtest job ID'),
   }, withErrorHandling(async ({ jobId }) => {
-    const result = await api<any>(`/api/backtests/${jobId}`)
+    const result = await api<any>(`/api/backtests/${pathId(jobId, 'id', 'jobId')}`)
     if (result.status === 'completed') {
       return jsonResult({
         status: 'completed',
@@ -93,9 +97,9 @@ export function registerBacktestTools(server: McpServer) {
   }))
 
   server.tool('export_backtest', 'Get export links for a completed backtest. Returns CSV and PDF download URLs.', {
-    id: z.string().describe('Backtest ID'),
+    id: pathIdSchema().describe('Backtest ID'),
   }, withErrorHandling(async ({ id }) => {
-    const result = await api<any>(`/api/backtests/${id}`)
+    const result = await api<any>(`/api/backtests/${pathId(id)}`)
     if (result.status !== 'completed') {
       return { content: [{ type: 'text' as const, text: `Backtest ${id} is not completed yet (status: ${result.status || 'unknown'}). Wait for completion before exporting.` }] }
     }
@@ -104,8 +108,8 @@ export function registerBacktestTools(server: McpServer) {
       status: 'completed',
       metrics: extractMetrics(result),
       exportLinks: {
-        csv: `/api/backtests/${id}/export/csv`,
-        pdf: `/api/backtests/${id}/export/pdf`,
+        csv: `/api/backtests/${pathId(id)}/export/csv`,
+        pdf: `/api/backtests/${pathId(id)}/export/pdf`,
       },
     })
   }))

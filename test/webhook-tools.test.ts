@@ -34,6 +34,8 @@ const jsonOf = (r: any) => JSON.parse(textOf(r))
 
 const BOT = 'c'.repeat(24)
 const DEST = 'd'.repeat(24)
+// The ID the server gives a bot deploy_bot creates.
+const NEW_BOT = 'e'.repeat(24)
 const SECRET = 'Bearer sk-live-SUPERSECRET-123456'
 const SECRET2 = 'tok_another_secret_value_9'
 
@@ -291,7 +293,7 @@ describe('deploy_bot with webhooks', () => {
   it('creates the bot paused, adds the destinations, and only then starts it', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }) // GET /api/exchanges
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } }) // POST /api/bots
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } }) // POST /api/bots
       .mockResolvedValueOnce({ success: true, destination: serverDest({ id: 'dest-1' }) }) // POST webhooks
       .mockResolvedValueOnce({ status: 'active' }) // PATCH status
     const res = await handler('deploy_bot')({ ...DEPLOY, webhooks: [HOOK] })
@@ -300,8 +302,8 @@ describe('deploy_bot with webhooks', () => {
     expect(calls[1][0]).toBe('/api/bots')
     expect(calls[1][1].body.status).toBe('paused')
     expect(calls[1][1].body).not.toHaveProperty('webhooks')
-    expect(calls[2]).toEqual(['/api/bots/new-bot/webhooks', { method: 'POST', retry: false, body: HOOK }])
-    expect(calls[3]).toEqual(['/api/bots/new-bot/status', { method: 'PATCH', retry: false, body: { status: 'active' } }])
+    expect(calls[2]).toEqual([`/api/bots/${NEW_BOT}/webhooks`, { method: 'POST', retry: false, body: HOOK }])
+    expect(calls[3]).toEqual([`/api/bots/${NEW_BOT}/status`, { method: 'PATCH', retry: false, body: { status: 'active' } }])
     expect(calls).toHaveLength(4)
     expect(textOf(res)).toContain('Status: running')
     expect(textOf(res)).toContain('Webhooks: 1 destination added')
@@ -311,7 +313,7 @@ describe('deploy_bot with webhooks', () => {
   it('with start: false the bot stays paused and no start is sent', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockResolvedValueOnce({ success: true, destination: serverDest() })
     await handler('deploy_bot')({ ...DEPLOY, start: false, webhooks: [HOOK] })
     expect(mockApi).toHaveBeenCalledTimes(3)
@@ -320,13 +322,13 @@ describe('deploy_bot with webhooks', () => {
   it('a refused webhook leaves the bot paused: no start, no second create, no delete; partial result, no secret', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockResolvedValueOnce({ success: true, destination: serverDest({ id: 'dest-1' }) })
       .mockRejectedValueOnce(refusal(400, `Header "Authorization" is invalid: ${SECRET}`, 'x'))
     const res = await handler('deploy_bot')({ ...DEPLOY, webhooks: [{ ...HOOK, name: 'first' }, { ...HOOK, name: 'second' }, { ...HOOK, name: 'third' }] })
 
     const paths = mockApi.mock.calls.map((c) => `${c[1]?.method ?? 'GET'} ${c[0]}`)
-    expect(paths).toEqual(['GET /api/exchanges', 'POST /api/bots', 'POST /api/bots/new-bot/webhooks', 'POST /api/bots/new-bot/webhooks'])
+    expect(paths).toEqual(['GET /api/exchanges', 'POST /api/bots', `POST /api/bots/${NEW_BOT}/webhooks`, `POST /api/bots/${NEW_BOT}/webhooks`])
     expect(paths.filter((p) => p === 'POST /api/bots')).toHaveLength(1) // creation not retried
     expect(paths.some((p) => p.includes('/status'))).toBe(false) // not started
     expect(paths.some((p) => p.startsWith('DELETE'))).toBe(false) // not deleted
@@ -334,8 +336,8 @@ describe('deploy_bot with webhooks', () => {
     expect(res.isError).toBe(true)
     const { error } = jsonOf(res)
     expect(error.code).toBe('WEBHOOK_SETUP_FAILED')
-    expect(error.botId).toBe('new-bot')
-    expect(error.message).toContain('new-bot')
+    expect(error.botId).toBe(NEW_BOT)
+    expect(error.message).toContain(NEW_BOT)
     expect(error.message).toContain('webhook 2 of 3')
     expect(error.message).toContain('"second"')
     expect(error.message).toContain('NOT started')
@@ -348,7 +350,7 @@ describe('deploy_bot with webhooks', () => {
   it('a webhook that got no answer says it may exist, and still does not start the bot', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(new ApiError(504, 'HTTP_504', 'API returned 504 with a non-JSON response', false))
     const res = await handler('deploy_bot')({ ...DEPLOY, webhooks: [HOOK] })
     expect(mockApi).toHaveBeenCalledTimes(3)
@@ -358,17 +360,17 @@ describe('deploy_bot with webhooks', () => {
   it('with a preset and webhooks: preset check, then webhooks, then one start', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' }, appliedPreset: { name: 'Long Short', slug: 'p' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' }, appliedPreset: { name: 'Long Short', slug: 'p' } })
       .mockResolvedValueOnce({ success: true, destination: serverDest() })
       .mockResolvedValueOnce({ status: 'active' })
     await handler('deploy_bot')({ ...DEPLOY, presetId: 'p', webhooks: [HOOK] })
-    expect(mockApi.mock.calls.map((c) => c[0])).toEqual(['/api/exchanges', '/api/bots', '/api/bots/new-bot/webhooks', '/api/bots/new-bot/status'])
+    expect(mockApi.mock.calls.map((c) => c[0])).toEqual(['/api/exchanges', '/api/bots', `/api/bots/${NEW_BOT}/webhooks`, `/api/bots/${NEW_BOT}/status`])
   })
 
   it('without webhooks nothing changes: created running in one POST, no webhook or status call', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'active' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'active' } })
     const res = await handler('deploy_bot')(DEPLOY)
     expect(mockApi).toHaveBeenCalledTimes(2)
     expect(mockApi.mock.calls[1][1].body).not.toHaveProperty('status')
@@ -495,7 +497,7 @@ describe('error contract', () => {
   })
 
   it('a webhook refused as "unavailable" in deploy_bot is not reported as maybe-created', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(refusal(503, 'Could not save right now.', 'unavailable'))
     const res = await handler('deploy_bot')({ ...DEPLOY, webhooks: [{ name: 'a', url: 'https://example.com/h' }] })
     expect(jsonOf(res).error.message).not.toContain('may already exist')
@@ -547,13 +549,13 @@ describe('deploy_bot webhook flow edge cases', () => {
   it('a bot the server created RUNNING is paused before the webhooks are added', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'active' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'active' } })
       .mockResolvedValueOnce({ status: 'paused' }) // pause
       .mockResolvedValueOnce({ success: true, destination: serverDest() })
       .mockResolvedValueOnce({ status: 'active' }) // start
     await handler('deploy_bot')({ ...DEPLOY, webhooks: [HOOK] })
     expect(mockApi.mock.calls.map((c) => `${c[1]?.method ?? 'GET'} ${c[0]}`)).toEqual([
-      'GET /api/exchanges', 'POST /api/bots', 'PATCH /api/bots/new-bot/status', 'POST /api/bots/new-bot/webhooks', 'PATCH /api/bots/new-bot/status',
+      'GET /api/exchanges', 'POST /api/bots', `PATCH /api/bots/${NEW_BOT}/status`, `POST /api/bots/${NEW_BOT}/webhooks`, `PATCH /api/bots/${NEW_BOT}/status`,
     ])
     expect(mockApi.mock.calls[2][1]).toEqual({ method: 'PATCH', retry: false, body: { status: 'paused' } })
   })
@@ -561,7 +563,7 @@ describe('deploy_bot webhook flow edge cases', () => {
   it('if a RUNNING bot cannot be paused it says so and adds nothing', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'active' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'active' } })
       .mockRejectedValueOnce(new ApiError(409, 'HTTP_409', 'conflict', false))
     const res = await handler('deploy_bot')({ ...DEPLOY, webhooks: [HOOK] })
     const { error } = jsonOf(res)
@@ -572,7 +574,7 @@ describe('deploy_bot webhook flow edge cases', () => {
   })
 
   it('a webhook failure is not retryable and starts with "Do NOT call deploy_bot again"', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(refusal(403, 'Your current plan does not include outgoing webhooks.', 'plan_required'))
     const { error } = jsonOf(await handler('deploy_bot')({ ...DEPLOY, webhooks: [HOOK] }))
     expect(error.retryable).toBe(false)
@@ -581,7 +583,7 @@ describe('deploy_bot webhook flow edge cases', () => {
   })
 
   it('a webhook failure with start: false says it was not started as asked', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(refusal(409, 'A bot can have at most 5 webhook destinations.', 'limit_per_bot'))
     const res = await handler('deploy_bot')({ ...DEPLOY, start: false, webhooks: [HOOK] })
     expect(jsonOf(res).error.message).toContain('as you asked')
@@ -598,7 +600,7 @@ describe('deploy_bot webhook flow edge cases', () => {
   })
 
   it('PRESET_UNSUPPORTED with webhooks says the webhooks were NOT added, and the bot is not started', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
     const res = await handler('deploy_bot')({ ...DEPLOY, presetId: 'p', webhooks: [HOOK] })
     const { error } = jsonOf(res)
     expect(error.code).toBe('PRESET_UNSUPPORTED')
@@ -609,7 +611,7 @@ describe('deploy_bot webhook flow edge cases', () => {
   it('a start the server refuses after the webhooks went in leaves the bot paused and says so', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+      .mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockResolvedValueOnce({ success: true, destination: serverDest() })
       .mockRejectedValueOnce(new ApiError(409, 'HTTP_409', 'Another bot already trades that coin', false))
     const res = await handler('deploy_bot')({ ...DEPLOY, webhooks: [HOOK] })
@@ -746,7 +748,7 @@ describe('secrets (write-only body values)', () => {
 
   it('deploy_bot and update_bot pass secrets through to the webhook POST and keep them out of results', async () => {
     const hook = { name: 'a', url: 'https://example.com/h', bodyTemplate: '{"t":"{{secret.OKX_TOKEN}}"}', secrets: [{ name: 'OKX_TOKEN', value: TOKEN }] }
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockResolvedValueOnce({ success: true, destination: serverDest() }).mockResolvedValueOnce({ status: 'active' })
     const r1 = await handler('deploy_bot')({ ...DEPLOY, webhooks: [hook] })
     expect(mockApi.mock.calls[2][1].body).toEqual(hook)
@@ -806,7 +808,7 @@ describe('server refusals and delivery notes', () => {
     expect(jsonOf(res).error.message).toContain('copy-follower')
 
     mockApi.mockReset()
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(refusal(403, 'Copy-follower bots cannot send webhooks.', 'not_available_for_copy_bots'))
     const dep = await handler('deploy_bot')({ ...DEPLOY, webhooks: [{ name: 'a', url: 'https://example.com/h' }] })
     expect(jsonOf(dep).error.message).toContain('Copy-follower bots cannot send webhooks')
@@ -964,7 +966,7 @@ describe('P2-3 deploy_bot refuses what the server would refuse after the bot exi
   })
 
   it('a plan without signal forwarding is refused only after the bot exists: it stays PAUSED, and the description says so', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(refusal(403, 'Your current plan does not include outgoing webhooks. Upgrade your plan to send trade events to your own URL.', 'plan_required'))
     const { error } = jsonOf(await handler('deploy_bot')({ ...DEPLOY, webhooks: [ok] }))
     expect(error.code).toBe('WEBHOOK_SETUP_FAILED')
@@ -980,7 +982,7 @@ describe('P2-3 deploy_bot refuses what the server would refuse after the bot exi
   })
 
   it('a server sentence ending in a full stop is not doubled ("customised..")', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(refusal(400, 'The X-Thing header is set by TradeStaq and cannot be customised.', 'The X-Thing header is set by TradeStaq and cannot be customised.'))
     const { error } = jsonOf(await handler('deploy_bot')({ ...DEPLOY, webhooks: [ok] }))
     expect(error.message).toContain('cannot be customised. ')
@@ -991,7 +993,7 @@ describe('P2-3 deploy_bot refuses what the server would refuse after the bot exi
 describe('P2-4 the reply says what each destination will actually send', () => {
   const LIVE_EXCHANGE = { id: 'ex-live-1', name: 'Bybit Live', isPaper: false }
   const deployWith = async (hooks: any[], exchange = PAPER_EXCHANGE) => {
-    mockApi.mockResolvedValueOnce({ docs: [exchange] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [exchange] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
     for (let i = 0; i < hooks.length; i++) mockApi.mockResolvedValueOnce({ success: true, destination: serverDest({ id: `dest-${i}` }) })
     mockApi.mockResolvedValueOnce({ status: 'active' })
     const live = exchange.isPaper === false
@@ -1358,7 +1360,7 @@ describe('P3-3 / P3-4 paper and includePaper warnings', () => {
   })
 
   it('deploy_bot warns for destinations added switched off too (they can be switched on later)', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockResolvedValueOnce({ success: true, destination: serverDest({ id: 'd0' }) })
       .mockResolvedValueOnce({ success: true, destination: serverDest({ id: 'd1' }) })
       .mockResolvedValueOnce({ status: 'active' })
@@ -1373,7 +1375,7 @@ describe('P3-3 / P3-4 paper and includePaper warnings', () => {
 
 describe('P3-5 a pause that got no answer is not reported as running', () => {
   it('BOT_STATUS_UNKNOWN: check the bot, webhooks not added', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot', status: 'active' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'active' } })
       .mockRejectedValueOnce(new ApiError(408, 'TIMEOUT', 'Request timed out', false))
     const { error } = jsonOf(await handler('deploy_bot')({ ...DEPLOY, webhooks: [{ name: 'a', url: 'https://example.com/h' }] }))
     expect(error.code).toBe('BOT_STATUS_UNKNOWN')
