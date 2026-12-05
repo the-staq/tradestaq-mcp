@@ -475,6 +475,29 @@ function scanApiPaths(code: string, file: string, shared: Constants = new Map())
   // API path text, or an expression with some inside it (e.g. Array.of('/api/bots', id)).
   const mentionsApiText = (node: ts.Node): boolean =>
     (ts.isExpression(node) && isApiText(node)) || ts.forEachChild(node, (child) => mentionsApiText(child) || undefined) === true
+  // Every value given to each name in the file (declarations and plain assignments), for api(name).
+  const assigned = new Map<string, ts.Expression[]>()
+  const collectAssigned = (node: ts.Node) => {
+    const target = ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer ? { name: node.name.text, value: node.initializer }
+      : ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left) ? { name: node.left.text, value: node.right }
+        : undefined
+    if (target) assigned.set(target.name, [...(assigned.get(target.name) ?? []), target.value])
+    ts.forEachChild(node, collectAssigned)
+  }
+  collectAssigned(sf)
+  // A name or property passed to api() as the path: known API path text only. A name declared or
+  // assigned in this file must only ever be given API path text (each value is scanned where it is
+  // built); a property must be a known constant. Templates, literals and helper calls are left to
+  // the other rules.
+  const isKnownApiPath = (arg: ts.Expression): boolean => {
+    const node = unwrap(arg)
+    if (ts.isIdentifier(node)) {
+      const values = assigned.get(node.text) ?? []
+      return values.length > 0 ? values.every((v) => mentionsApiText(v)) : isApiText(node)
+    }
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return isApiText(node)
+    return true
+  }
 
   const found: Array<{ expr: string, line: number, checked: boolean }> = []
   const refused: Array<{ what: string, line: number }> = []
@@ -522,6 +545,9 @@ function scanApiPaths(code: string, file: string, shared: Constants = new Map())
       }
       if (name !== undefined && PATH_BUILDERS.has(name) && [receiver, ...node.arguments].some((n) => n !== undefined && mentionsApiText(n))) {
         refused.push({ what: `builds an API path with ${name}()`, line: lineOf(node) })
+      }
+      if (name === 'api' && ts.isIdentifier(callee) && node.arguments.length > 0 && !isKnownApiPath(node.arguments[0])) {
+        refused.push({ what: 'passes api() a path that is not known API path text', line: lineOf(node) })
       }
     }
     if (ts.isArrayLiteralExpression(node) && node.elements.some((e) => isApiText(e))
@@ -600,6 +626,13 @@ describe('API path scan', () => {
     ['util.format()', "api(util.format('/api/bots/%s/status', id))"],
     ['Array.of() joined', "api(Array.of('/api/bots', id).join('/'))"],
     ['Array.from() joined', "const BOTS = '/api/bots'\napi(Array.from([BOTS]).concat([id]).join('/'))"],
+    // A path passed to api() by name that is not known API path text.
+    ['a property passed as the path', 'api(input.path)'],
+    ['a property passed as the path, with a cast', 'api(input.path as string)'],
+    ['an element passed as the path', "api(input['path'])"],
+    ['a parameter passed as the path', 'function f(path: string) { return api(path) }'],
+    ['a variable given a non-path value', "let p = '/api/bots'\nif (x) p = input.path\napi(p)"],
+    ['a constant holding a non-path value', 'const p = input.path\napi(p)'],
   ])('reports %s', (_name, code) => {
     expect(offendersIn(code)).not.toEqual([])
   })
@@ -625,6 +658,11 @@ describe('API path scan', () => {
     ['replace() on other text', "const name = raw.replace(/\\s+/g, ' ')"],
     ['format() of a number', 'const shown = new Intl.NumberFormat().format(n)'],
     ['a query built with URLSearchParams', "const params = new URLSearchParams({ q })\napi(`/api/bots?${params}`)"],
+    ['a constant path passed by name', "const BOTS = '/api/bots'\napi(BOTS)"],
+    ['a constant property passed as the path', "const PATHS = { bots: '/api/bots' }\napi(PATHS.bots)"],
+    ['a path template passed by name', "const endpoint = `${owned ? '/api/a' : '/api/b'}?${params}`\napi(endpoint)"],
+    ['a variable only given paths', "let p = '/api/exchanges'\nif (x) p = `/api/bots/${pathId(id)}`\napi(p)"],
+    ['a path from a helper', 'api(bot(botId))'],
   ])('does not report %s', (_name, code) => {
     expect(offendersIn(code)).toEqual([])
   })

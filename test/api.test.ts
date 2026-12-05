@@ -450,15 +450,17 @@ describe('api request path check', () => {
     ['a trailing space after a trailing "/"', '/api/bots/ '],
     ['a trailing space', `/api/bots/${ID} `],
     ['a trailing space after the query', `/api/bots/${ID}/runs?limit=5 `],
-    ['a trailing no-break space', `/api/bots/.. `],
-    ['a trailing line separator', `/api/bots/.. `],
+    ['a trailing no-break space', `/api/bots/..\u00a0`],
+    ['a no-break space alone after the "?"', `/api/bots?\u00a0`],
+    ['a no-break space at the end of the query', `/api/bots/${ID}/runs?limit=5\u00a0`],
+    ['a trailing line separator', `/api/bots/..\u2028`],
     ['a space at the start of the path part', `/api/ bots/${ID}`],
     ['a space at the start of a segment', `/api/bots/ ${ID}`],
     ['a space inside a segment', `/api/bots/${ID.slice(0, 12)} ${ID.slice(12)}`],
     ['a space beside a ".." segment', `/api/bots/.. /exchanges`],
     ['a space before the query', `/api/bots ?limit=1`],
-    ['a no-break space in the path part', `/api/bots/a b`],
-    ['an ideographic space in the path part', `/api/bots/a　b`],
+    ['a no-break space in the path part', `/api/bots/a\u00a0b`],
+    ['an ideographic space in the path part', `/api/bots/a\u3000b`],
     ['a "#" in the path part', `/api/backtests/${ID}#x`],
     ['a "#" mid-path', `/api/backtests/${ID}#/../bots`],
     ['a "#" after the query', `/api/bots?limit=1#x`],
@@ -502,6 +504,9 @@ describe('api request path check', () => {
     // Encoded by URLSearchParams: a space ("+"), "?" and "#".
     `/api/user-strategies?${new URLSearchParams({ search: 'a b?c#d' })}`,
     '/api/user-strategies?search=a b',
+    // Whitespace inside the query (not at its end) is left to fetch, which encodes it.
+    '/api/user-strategies?search=a\u00a0b',
+    '/api/user-strategies?\u00a0search=a',
     '/api/user-strategies?search=a%20b%3Fc%23d',
   ])('sends %s as it is', async (path) => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ ok: 1 }) })

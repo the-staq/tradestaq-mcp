@@ -2,7 +2,7 @@ import { z } from 'zod'
 import http from 'node:http'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { loadConfig, saveConfig, clearToken } from '../config.js'
+import { loadConfig, saveConfig, clearToken, normalizeBaseUrl } from '../config.js'
 import { api, ApiError, hasUsableToken, isRedirect, redirectError } from '../api.js'
 import { getRequestStore } from '../request-context.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -433,14 +433,17 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
   }, { title: 'Set Token', readOnlyHint: false, destructiveHint: false, idempotentHint: true }, async ({ token, baseUrl }) => {
     if (transport === 'http') return hostedGuard()
     const config = loadConfig()
+    // A baseUrl that is empty once normalized (e.g. only spaces) counts as none given: the
+    // current base URL is kept.
+    const newBaseUrl = baseUrl === undefined ? '' : normalizeBaseUrl(baseUrl)
     saveConfig({
       ...config,
       token,
       tokenExpiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-      // Normalized by saveConfig (trailing "/" dropped, apex host to www).
-      ...(baseUrl ? { baseUrl } : {}),
+      ...(newBaseUrl ? { baseUrl: newBaseUrl } : {}),
     })
-    return { content: [{ type: 'text' as const, text: 'Token saved. You can now use all TradeStaq tools.' }] }
+    const kept = baseUrl !== undefined && !newBaseUrl ? ' The baseUrl given was empty, so the API base URL was left unchanged.' : ''
+    return { content: [{ type: 'text' as const, text: `Token saved. You can now use all TradeStaq tools.${kept}` }] }
   })
 
   server.tool(
