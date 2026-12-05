@@ -108,9 +108,9 @@ Credentials never enter the chat when using the browser flow. Token is stored lo
 |------|-------------|
 | `get_price` | Current price, 24h change, volume |
 | `get_candles` | OHLCV candlestick data (1m to 1d) |
-| `list_exchanges` | List connected exchange accounts |
+| `list_exchanges` | List connected exchange accounts: ID, platform, account label, exchange slug, account type, status, paper or live |
 | `create_paper_exchange` | Create a paper-trading exchange with a simulated balance (no API keys) |
-| `search_markets` | Find trading pairs on a specific exchange |
+| `search_markets` | Find trading pairs on one of your exchange accounts, by account ID or by a platform name, account label or exchange slug that matches one account |
 
 ### Portfolio
 

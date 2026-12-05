@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`search_markets` works with a platform name.** It put the `exchange` value into `/api/exchanges/<exchange>/markets` as it was, but that route takes only an account ID, so a platform name such as `"bybit"` got a 404.
+  - It now takes an account ID from `list_exchanges` (sent unchanged, with no extra call), or a platform name, account label or exchange slug. A name is looked up in your accounts and must match exactly one of them.
+  - A name that matches several accounts (a paper and a live account on the same platform both answer to `"bybit"`) is refused with `EXCHANGE_AMBIGUOUS`. The error names each candidate's ID, label, platform and paper/live (up to 10), so the agent can pass the right ID. A name that matches none is refused with `EXCHANGE_NOT_FOUND`. Neither calls the markets route.
+  - The account ID is URL-encoded in the path.
+  - The tool now states its annotations (read-only, open world).
+- **`get_trade_history`'s `exchange` filter also matches account labels and exchange slugs.** It read a `platform` field that `/api/exchanges` never sends, so only the platform name (the docs' `name`) matched, although the description promised account names. `search_markets` and `get_trade_history` now share one lookup.
+- **`list_exchanges` shows the names those tools accept**: `accountLabel`, `exchangeSlug` and `exchangeType` are added, and `platform` (which the route does not send) falls back to `name`, the platform. `isPaper` is now `false` for a live account; before, it was left out.
+
 ## [0.9.0] - 2026-12-01
 
 ### Changed
