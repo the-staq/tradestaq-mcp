@@ -10,6 +10,7 @@
   - The tool now states its annotations (read-only, open world).
 - **`get_trade_history`'s `exchange` filter also matches account labels and exchange slugs.** It read a `platform` field that `/api/exchanges` never sends, so only the platform name (the docs' `name`) matched, although the description promised account names. `search_markets` and `get_trade_history` now share one lookup.
 - **`list_exchanges` shows the names those tools accept**: `accountLabel`, `exchangeSlug` and `exchangeType` are added, and `platform` (which the route does not send) falls back to `name`, the platform. `isPaper` is now `false` for a live account; before, it was left out.
+- **Identifiers are validated before they are placed in API paths.** A tool argument that goes into a request path must be a 24-character hexadecimal ID, or a slug (letters, digits, `-` and `_`) where the route takes one; anything else is refused with `INVALID_ARGUMENTS` before any request is made, and the input schemas state the same pattern.
 
 ## [0.9.0] - 2026-12-01
 

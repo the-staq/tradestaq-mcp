@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { api, ApiError } from '../api.js'
 import { closedTrades } from '../closed-trades.js'
 import { endSentence, errorResult, jsonResult, noAnswerReason, withErrorHandling } from '../helpers.js'
+import { isPathId, pathId, pathIdSchema } from '../path-id.js'
 import { addWebhooksToBot, assertWebhooksValid, botPaperStatus, readBotPaperStatus, webhookFailureResult, webhookInputSchema, webhooksNotAddedError, webhookSummaryLines, webhookSummaryView, type WebhookOutcome } from './webhooks.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
@@ -27,7 +28,8 @@ function noteWebhooksNotAdded<A extends { id: string, webhooks?: unknown[] }>(
     try {
       return await handler(args, progress)
     } catch (err) {
-      throw args.webhooks?.length && !progress.webhooksAttempted ? webhooksNotAddedError(err, args.id) : err
+      // A malformed bot ID is refused as it is, before anything is sent.
+      throw args.webhooks?.length && !progress.webhooksAttempted && isPathId(args.id) ? webhooksNotAddedError(err, args.id) : err
     }
   }
 }
@@ -220,7 +222,7 @@ async function resolveStrategyRef(ref: string): Promise<{ id: string, name?: str
   const notFound = () => new ApiError(404, 'STRATEGY_NOT_FOUND', `No strategy "${value}" that you can deploy. Use list_strategies for IDs, or pass the strategy's exact slug.`, false)
   let raw: any
   try {
-    raw = await api<any>(`/api/tradedroid/strategies/${encodeURIComponent(value)}`)
+    raw = await api<any>(`/api/tradedroid/strategies/${pathId(value, 'idOrSlug', 'strategyId')}`)
   } catch (err) {
     if (err instanceof ApiError && (err.status === 404 || err.status === 403)) throw notFound()
     throw err
@@ -345,9 +347,9 @@ export function registerBotTools(server: McpServer) {
   }))
 
   server.tool('get_bot_status', 'Get detailed status, configuration, and live performance for a specific trading bot by ID. Returns its run status, the strategy/symbol/exchange it trades, whether it is paper or live, P&L, win rate, total trades, risk config (leverage, stop-loss, take-profit, position size) and, for a strategy bot, strategyConfig (version channel and the version it runs, preset, timeframe, execution mode, interval, parameter overrides: what update_bot can change). Use it to check how a deployed bot is doing. stopAfterClose.enabled = true means the bot will pause itself once its current position closes (set with update_bot); completedAt is when it last did. Read-only — to stop a bot use stop_bot or update_bot stopAfterClose. Get bot IDs from list_bots.', {
-    id: z.string().describe('The bot ID to inspect, obtained from list_bots.'),
+    id: pathIdSchema().describe('The bot ID to inspect, obtained from list_bots.'),
   }, { title: 'Get Bot Status', readOnlyHint: true }, withErrorHandling(async ({ id }) => {
-    const raw = await api<any>(`/api/bots/${id}`)
+    const raw = await api<any>(`/api/bots/${pathId(id)}`)
     const data = raw.doc || raw
     const ex = primaryExchangeOf(data)
     const stats = data.stats || {}
@@ -384,12 +386,13 @@ export function registerBotTools(server: McpServer) {
     '- live: the most recent in-memory runs (status, timestamp, spinNumber, executionTimeMs, signals, error, outcome in the runs format above) plus today\'s run summary counts (todaySummary).\n\n' +
     'Outcome kinds (k): skipped_bar = waiting for the next candle close on an on-bar-close bot, normal and not a problem; skipped_other = the run was skipped for another reason (r says why, e.g. the bar was already claimed); no_signal = the strategy ran and wanted no trade; signal_queued = it emitted signals and orders were sent to the executor (q > 0); signal_dropped = it emitted signals but none were queued (why says why, e.g. entry_backoff after rejected orders); error = the run failed (r and err say why, e.g. runtime, timeout).\n\n' +
     'Each section reports its own error if it cannot be loaded, so one failing section does not hide the others. Never returns raw worker log text. Get bot IDs from list_bots.', {
-    botId: z.string().describe('The bot ID, obtained from list_bots.'),
+    botId: pathIdSchema().describe('The bot ID, obtained from list_bots.'),
     limit: z.number().int().min(1).max(100).default(25).describe('Entries per section, 1-100. Defaults to 25. The live section returns at most 50.'),
     include: z.array(z.enum(LOG_SECTIONS)).min(1).default(['runs', 'spinLogs']).describe('Sections to return: "runs", "spinLogs", "live". Defaults to ["runs", "spinLogs"].'),
     kind: z.array(z.enum(RUN_KINDS)).min(1).optional().describe('Only return runs of these outcome kinds, e.g. ["error", "signal_dropped"]. Applies to the runs section only.'),
   }, { title: 'Get Bot Logs', readOnlyHint: true }, withErrorHandling(async ({ botId, limit, include, kind }) => {
-    const id = encodeURIComponent(botId)
+    // Refused before any request, so a malformed ID is one error, not one per section.
+    pathId(botId, 'id', 'botId')
     const n = String(limit ?? 25)
     const sections = [...new Set<(typeof LOG_SECTIONS)[number]>(include?.length ? include : ['runs', 'spinLogs'])]
 
@@ -397,7 +400,7 @@ export function registerBotTools(server: McpServer) {
       runs: async () => {
         const params = new URLSearchParams({ limit: n })
         if (kind?.length) params.set('kind', kind.join(','))
-        const data = await api<any>(`/api/bots/${id}/runs?${params}`)
+        const data = await api<any>(`/api/bots/${pathId(botId, 'id', 'botId')}/runs?${params}`)
         const runs = Array.isArray(data?.runs) ? data.runs : []
         return {
           runs: runs.map(runView),
@@ -410,13 +413,13 @@ export function registerBotTools(server: McpServer) {
         }
       },
       spinLogs: async () => {
-        const data = await api<any>(`/api/bots/${id}/spin-logs?limit=${n}`)
+        const data = await api<any>(`/api/bots/${pathId(botId, 'id', 'botId')}/spin-logs?limit=${n}`)
         const docs = Array.isArray(data?.docs) ? data.docs : []
         return compact({ logs: docs.map(spinLogView), total: num(data?.totalDocs), message: capText(data?.message, 200) })
       },
       live: async () => {
         // summary=true: the route only returns today's summary when asked.
-        const data = await api<any>(`/api/bots/${id}/live-spins?limit=${n}&summary=true`)
+        const data = await api<any>(`/api/bots/${pathId(botId, 'id', 'botId')}/live-spins?limit=${n}&summary=true`)
         const spins = Array.isArray(data?.spins) ? data.spins : []
         return compact({ spins: spins.map(liveSpinView), todaySummary: numericFields(data?.summary), message: capText(data?.message, 200) })
       },
@@ -442,7 +445,7 @@ export function registerBotTools(server: McpServer) {
     'Webhooks (`webhooks`): outgoing webhook destinations for the bot\'s trade events, same fields as add_bot_webhook (read its description for the template variables; needs write access to the account). A PAPER bot (the default here) sends nothing to a destination without includePaper: true; never set includePaper for a URL that places real orders. With `webhooks` the bot is created PAUSED, the destinations are added, and only then is it started (unless `start: false`), so its first trade is never missed. ' +
     'Before the bot is created each webhook is checked against the server\'s own rules (https URL on port 443, no TradeStaq, private or reserved address, header and secret names and values, template variables, valid JSON, at most 16 KB): a webhook those rules refuse creates nothing. Some refusals can only come AFTER the bot exists: a plan without signal forwarding (e.g. the Free plan: 403 plan_required), the account\'s destination limits and other server-side refusals. Then the bot is NOT retried, NOT deleted and NOT started: it stays PAUSED (a bot meant to send signals must not trade unobserved) and the reply says it exists, which webhook failed and why; delete it with delete_bot, or fix the cause, add the webhooks with add_bot_webhook and start it with start_bot. Confirm each URL with the user first; header and secret values are write-only (put tokens in `secrets`, used as {{secret.NAME}}; copy-follower bots cannot have webhooks) and never shown.',
     {
-      strategyId: z.string().describe('Strategy ID to deploy'),
+      strategyId: pathIdSchema('idOrSlug').describe('Strategy ID to deploy'),
       exchangeId: z.string().describe('Exchange account ID. Its own isPaper status (see list_exchanges) determines whether this bot trades real money — must match the `live` flag below.'),
       symbol: z.string().default('BTC/USDT'),
       market: z.enum(['spot', 'futures']).optional().describe('Market type. Omit to use the account default (spot).'),
@@ -467,6 +470,8 @@ export function registerBotTools(server: McpServer) {
       // account's limits can only be refused by the server once the bot exists: it then stays
       // paused and the reply says so (webhookFailureResult).
       assertWebhooksValid(webhooks)
+      // Checked before the account lookup below; resolveStrategyRef uses it.
+      pathId(strategyId, 'idOrSlug', 'strategyId')
       // The server enforces paper/live via OAuth scope tied to the target
       // exchange's real isPaper flag, but that surfaces as an opaque 403.
       // Check up front so a mismatch fails with an actionable message instead.
@@ -548,6 +553,7 @@ export function registerBotTools(server: McpServer) {
         throw err
       }
       const bot = data.doc || data
+      // The server's own ID for the bot it just created (used as is in the paths below).
       const botId = String(bot.id || bot._id)
 
       // What the server stored, not what was asked for.
@@ -649,9 +655,9 @@ export function registerBotTools(server: McpServer) {
     'Webhooks (`webhooks`): ADDS outgoing webhook destinations to the bot (same fields as add_bot_webhook; read its description for the template variables). It never replaces or deletes the destinations the bot already has: use update_bot_webhook to change one and delete_bot_webhook to remove one. Applied after the other changes in this call: if a destination is refused, the other changes stay saved, nothing is retried and the reply says which webhook failed and why; if the bot change itself fails, no webhook is added and the error says so. A bot on a paper account sends nothing to a destination without includePaper: true (never set it for a URL that places real orders). Needs a plan with signal forwarding; confirm the URLs with the user (the bot\'s trade events go there), header and secret values are write-only (put tokens in `secrets`, used as {{secret.NAME}}; copy-follower bots cannot have webhooks). A webhooks-only call is allowed.\n\n' +
     'Returns the resulting config (strategy, version and channel, timeframe, mode, parameter overrides, size, leverage, status) and any server warnings, e.g. that the exchange cannot supply enough candle history. A stopAfterClose-only call returns a one-line confirmation. Get bot IDs from list_bots; check current values with get_bot_status.',
     {
-      id: z.string().describe('The bot ID to update, obtained from list_bots.'),
+      id: pathIdSchema().describe('The bot ID to update, obtained from list_bots.'),
       name: z.string().trim().min(1).max(120).optional().describe('New bot name. Omit to keep it.'),
-      strategyId: z.string().min(1).max(100).optional().describe('Switch to this strategy: its ID or slug (e.g. "trade-wind", "supertrend-momentum"). The bot must be flat (see above). Its parameter overrides and preset are cleared unless you pass parameterOverrides / presetId; size and leverage are kept. Omit to keep the strategy.'),
+      strategyId: pathIdSchema('idOrSlug').optional().describe('Switch to this strategy: its ID or slug (e.g. "trade-wind", "supertrend-momentum"). The bot must be flat (see above). Its parameter overrides and preset are cleared unless you pass parameterOverrides / presetId; size and leverage are kept. Omit to keep the strategy.'),
       presetId: z.string().min(1).max(100).optional().describe('Apply this bot preset: its ID or slug (e.g. "trade-wind-long-short"). Writes the preset\'s strategy, parameter overrides, timeframe, execution mode / interval and version; anything you pass explicitly wins. Never changes size or leverage.'),
       versionChannel: z.enum(VERSION_CHANNELS).optional().describe('Strategy version channel: "stable" (default for a switch), "beta", "latest", or "custom" (needs pinnedVersionId). Omit to keep it.'),
       pinnedVersionId: z.string().min(1).max(64).optional().describe('Pin this strategy version ID (sets versionChannel "custom"). Version IDs come from list_strategy_versions.'),
@@ -679,6 +685,8 @@ export function registerBotTools(server: McpServer) {
       } = args
       const hasWebhooks = !!webhooks && webhooks.length > 0
       // Refused before anything is read or written.
+      pathId(id)
+      if (strategyId !== undefined) pathId(strategyId, 'idOrSlug', 'strategyId')
       assertWebhooksValid(webhooks)
       const body: Record<string, unknown> = {}
       const parts: string[] = []
@@ -701,7 +709,7 @@ export function registerBotTools(server: McpServer) {
       // Only the grouped fields and config edits need the current bot (fetch-and-merge).
       let bot: any = {}
       if (riskChanged || notifyOnTrade !== undefined || configChanged) {
-        const raw = await api<any>(`/api/bots/${id}`)
+        const raw = await api<any>(`/api/bots/${pathId(id)}`)
         bot = raw.doc || raw
       }
 
@@ -821,7 +829,7 @@ export function registerBotTools(server: McpServer) {
       let res: any
       if (Object.keys(body).length) {
         try {
-          res = await api<any>(`/api/bots/${id}`, { method: 'PATCH', body })
+          res = await api<any>(`/api/bots/${pathId(id)}`, { method: 'PATCH', body })
         } catch (err) {
           throw explainPatchError(err, id, bot)
         }
@@ -880,7 +888,7 @@ export function registerBotTools(server: McpServer) {
       // runs). The write already landed, so a failed read falls back to the PATCH reply.
       let after: any = null
       try {
-        const raw = await api<any>(`/api/bots/${id}`)
+        const raw = await api<any>(`/api/bots/${pathId(id)}`)
         after = raw?.doc || raw
       } catch {
         // Reported from the PATCH response below.
@@ -906,25 +914,25 @@ export function registerBotTools(server: McpServer) {
 
   // Destructive like deploy_bot: a started bot trades (real money on a live account), and a trade cannot be undone.
   server.tool('start_bot', 'Activate a paused or stopped bot so it starts opening new positions on its next scheduled interval (paper or live, depending on the exchange it\'s attached to). deploy_bot starts a new bot itself unless it was given start: false. Check state first with get_bot_status; find bot IDs with list_bots.', {
-    id: z.string().describe('The bot ID to activate, obtained from list_bots.'),
+    id: pathIdSchema().describe('The bot ID to activate, obtained from list_bots.'),
   }, { title: 'Start Bot', readOnlyHint: false, destructiveHint: true, idempotentHint: true }, withErrorHandling(async ({ id }) => {
-    await api<any>(`/api/bots/${id}/status`, { method: 'PATCH', body: { status: 'active' } })
+    await api<any>(`/api/bots/${pathId(id)}/status`, { method: 'PATCH', body: { status: 'active' } })
     return { content: [{ type: 'text' as const, text: `Bot ${id} activated.` }] }
   }))
 
   server.tool('stop_bot', 'Stop a running trading bot immediately. The bot stops trading entirely: any positions it currently holds stay open but are left unmanaged (no stop loss / take profit handling, no strategy exits) — close those separately with close_position. For a graceful stop that keeps managing the open position and pauses once it closes, use update_bot with stopAfterClose: true instead. The bot and its config are kept and can be restarted later (with start_bot), so this is a reversible state change, not a delete. Check state first with get_bot_status; find bot IDs with list_bots.', {
-    id: z.string().describe('The bot ID to stop, obtained from list_bots.'),
+    id: pathIdSchema().describe('The bot ID to stop, obtained from list_bots.'),
   }, { title: 'Stop Bot', readOnlyHint: false, destructiveHint: false, idempotentHint: true }, withErrorHandling(async ({ id }) => {
     // PUT /api/bots/:id/status doesn't exist -- the route only exports PATCH.
     // A PUT here silently 404s/405s, so stop_bot never actually stopped anything.
-    await api<any>(`/api/bots/${id}/status`, { method: 'PATCH', body: { status: 'stopped' } })
+    await api<any>(`/api/bots/${pathId(id)}/status`, { method: 'PATCH', body: { status: 'stopped' } })
     return { content: [{ type: 'text' as const, text: `Bot ${id} stopped. Open positions remain until manually closed.` }] }
   }))
 
   server.tool('delete_bot', 'Permanently delete a trading bot and its configuration -- irreversible, the bot cannot be recovered after this call. Refuses if the bot still has an open trade recorded (the delete itself doesn\'t close positions, so deleting it now would orphan that trade with nothing left to manage or close it) -- close_position and stop_bot it first. Confirm with the user before calling. Get bot IDs from list_bots.', {
-    id: z.string().describe('The bot ID to delete, obtained from list_bots.'),
+    id: pathIdSchema().describe('The bot ID to delete, obtained from list_bots.'),
   }, { title: 'Delete Bot', readOnlyHint: false, destructiveHint: true, idempotentHint: true }, withErrorHandling(async ({ id }) => {
-    const raw = await api<any>(`/api/bots/${id}`)
+    const raw = await api<any>(`/api/bots/${pathId(id)}`)
     const bot = raw.doc || raw
     // openTradesCount is computed unconditionally by GET /api/bots/[id]
     // -- the reliable signal for "does this bot own an open trade right
@@ -933,15 +941,15 @@ export function registerBotTools(server: McpServer) {
     if (bot.openTradesCount) {
       throw new ApiError(409, 'OPEN_POSITION_EXISTS', `Bot ${id} (${bot.name}) still has ${bot.openTradesCount} open trade(s) recorded -- deleting it now would orphan them with no bot left to manage or close them. Close the position first (close_position), then delete.`, false)
     }
-    await api<any>(`/api/bots/${id}`, { method: 'DELETE' })
+    await api<any>(`/api/bots/${pathId(id)}`, { method: 'DELETE' })
     return { content: [{ type: 'text' as const, text: `Bot ${id} (${bot.name}) permanently deleted.` }] }
   }))
 
   server.tool('export_bot_trades', 'Export a bot\'s trade history as structured data — every closed trade with entry/exit prices and P&L, plus a performance summary. Use it to review or report on how a specific bot has performed. Read-only. Get bot IDs from list_bots.', {
-    id: z.string().describe('The bot ID whose trades to export, obtained from list_bots.'),
+    id: pathIdSchema().describe('The bot ID whose trades to export, obtained from list_bots.'),
     format: z.enum(['summary', 'full']).default('summary').describe('"summary" = performance stats plus recent trades (default); "full" = every trade the bot has made.'),
   }, { title: 'Export Bot Trades', readOnlyHint: true }, withErrorHandling(async ({ id, format }) => {
-    const raw = await api<any>(`/api/bots/${id}`)
+    const raw = await api<any>(`/api/bots/${pathId(id)}`)
     const bot = raw.doc || raw
     const ex = primaryExchangeOf(bot)
 
@@ -995,8 +1003,8 @@ export function registerBotTools(server: McpServer) {
       } : {}),
       trades,
       exportLinks: {
-        csv: `/api/bots/${id}/export/csv`,
-        pdf: `/api/bots/${id}/export/pdf`,
+        csv: `/api/bots/${pathId(id)}/export/csv`,
+        pdf: `/api/bots/${pathId(id)}/export/pdf`,
       },
     }
 

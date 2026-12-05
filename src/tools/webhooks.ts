@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { api, ApiError, isSafeErrorCode } from '../api.js'
 import { endSentence, errorResult, jsonResult, noAnswerReason, withErrorHandling } from '../helpers.js'
+import { pathId, pathIdSchema } from '../path-id.js'
 import { TEMPLATE_VARIABLES, isBlockedHeaderName, looksEncrypted, templateProblem, urlProblem } from './webhook-rules.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
@@ -501,7 +502,7 @@ export function webhookApiError(err: unknown, secrets: string[] = []): unknown {
 async function createDestination(botId: string, input: WebhookInput): Promise<any> {
   // Sent once: a resend after a timeout could leave a second destination, and the receiver
   // would then get every event twice.
-  return api<any>(`/api/bots/${encodeURIComponent(botId)}/webhooks`, {
+  return api<any>(`/api/bots/${pathId(botId, 'id', 'botId')}/webhooks`, {
     method: 'POST',
     retry: false,
     body: input,
@@ -621,7 +622,7 @@ export function botPaperStatus(bot: any): boolean | undefined {
 /** Reads the bot only to tell paper from live for the reply. Best effort: a failed read means "not known". */
 export async function readBotPaperStatus(botId: string): Promise<boolean | undefined> {
   try {
-    const raw = await api<any>(`/api/bots/${encodeURIComponent(botId)}`)
+    const raw = await api<any>(`/api/bots/${pathId(botId, 'id', 'botId')}`)
     return botPaperStatus(raw?.doc ?? raw)
   } catch {
     return undefined
@@ -687,11 +688,12 @@ export function webhookFailureResult(botId: string, o: WebhookOutcome, context: 
 
 // --- tools ----------------------------------------------------------------------
 
-const botIdField = z.string().describe('The bot ID, from list_bots.')
-const destIdField = z.string().describe('The destination\'s id, from list_bot_webhooks.')
+const botIdField = pathIdSchema().describe('The bot ID, from list_bots.')
+const destIdField = pathIdSchema().describe('The destination\'s id, from list_bot_webhooks.')
 
-const bot = (botId: string) => `/api/bots/${encodeURIComponent(botId)}/webhooks`
-const dest = (botId: string, destinationId: string) => `${bot(botId)}/${encodeURIComponent(destinationId)}`
+// Both check their IDs before any request is made.
+const bot = (botId: string) => `/api/bots/${pathId(botId, 'id', 'botId')}/webhooks`
+const dest = (botId: string, destinationId: string) => `/api/bots/${pathId(botId, 'id', 'botId')}/webhooks/${pathId(destinationId, 'id', 'destinationId')}`
 
 export function registerWebhookTools(server: McpServer) {
 
@@ -826,7 +828,7 @@ export function registerWebhookTools(server: McpServer) {
     withErrorHandling(async ({ botId, destinationId, bodyTemplate, constants, secretNames, headerNames }) => {
       let data: any
       try {
-        data = destinationId
+        data = destinationId !== undefined
           ? await api<any>(`${dest(botId, destinationId)}/preview`, {
               method: 'POST',
               body: { ...(bodyTemplate !== undefined ? { bodyTemplate } : {}), ...(constants ? { constants } : {}) },

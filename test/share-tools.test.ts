@@ -21,12 +21,13 @@ const textOf = (r: any) => r.content[0].text as string
 const jsonOf = (r: any) => JSON.parse(textOf(r))
 
 const BOT = 'c'.repeat(24)
+const SHARE_1 = '5a'.repeat(12)
 const URL_1 = `https://www.tradestaq.com/chart/${'f'.repeat(64)}`
 
 describe('list_bot_share_links', () => {
   it('lists the active links with what each shows, when it expires and whether it already has', async () => {
     mockApi.mockResolvedValueOnce({ shares: [
-      { id: 's1', token: 'f'.repeat(64), url: URL_1, expiresAt: null, accessCount: 12, createdAt: '2026-11-12T10:00:00.000Z',
+      { id: SHARE_1, token: 'f'.repeat(64), url: URL_1, expiresAt: null, accessCount: 12, createdAt: '2026-11-12T10:00:00.000Z',
         permissions: { showPositions: true, showTrades: true, showPnL: true, showBalance: false } },
       { id: 's2', url: 'https://www.tradestaq.com/chart/old', expiresAt: '2026-01-01T00:00:00.000Z', accessCount: 0,
         permissions: { showPositions: true, showTrades: false, showPnL: false, showBalance: false } },
@@ -35,7 +36,7 @@ describe('list_bot_share_links', () => {
     const links = jsonOf(await handler('list_bot_share_links')({ botId: BOT }))
 
     expect(mockApi).toHaveBeenCalledWith(`/api/bots/${BOT}/share`)
-    expect(links[0]).toEqual({ id: 's1', url: URL_1, expiresAt: 'never', expired: false, shows: { positions: true, trades: true, pnl: true, balance: false }, views: 12, createdAt: '2026-11-12T10:00:00.000Z' })
+    expect(links[0]).toEqual({ id: SHARE_1, url: URL_1, expiresAt: 'never', expired: false, shows: { positions: true, trades: true, pnl: true, balance: false }, views: 12, createdAt: '2026-11-12T10:00:00.000Z' })
     expect(links[1]).toMatchObject({ id: 's2', expired: true })
     expect(links[0]).not.toHaveProperty('token')
   })
@@ -72,8 +73,8 @@ describe('create_bot_share_link', () => {
 describe('revoke_bot_share_link', () => {
   it('deletes by bot and link id', async () => {
     mockApi.mockResolvedValueOnce({ success: true })
-    const res = await handler('revoke_bot_share_link')({ botId: BOT, shareId: 's1' })
-    expect(mockApi).toHaveBeenCalledWith(`/api/bots/${BOT}/share?shareId=s1`, { method: 'DELETE' })
+    const res = await handler('revoke_bot_share_link')({ botId: BOT, shareId: SHARE_1 })
+    expect(mockApi).toHaveBeenCalledWith(`/api/bots/${BOT}/share?shareId=${SHARE_1}`, { method: 'DELETE' })
     expect(textOf(res)).toContain('revoked')
   })
 })
