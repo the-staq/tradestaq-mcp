@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { registerMarketTools } from '../src/tools/market.js'
 
 const { mockApi } = vi.hoisted(() => ({ mockApi: vi.fn() }))
-vi.mock('../src/api.js', () => ({ api: mockApi }))
+vi.mock('../src/api.js', async (orig) => ({ ...(await orig<typeof import('../src/api.js')>()), api: mockApi }))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -25,6 +25,17 @@ async function textOf(result: any) {
   return result.content[0].text
 }
 
+// Account IDs and docs in the shape GET /api/exchanges really returns ({ docs, totalDocs },
+// src/app/api/exchanges/route.ts): `name` is the platform (ccxt slug), `accountLabel` the
+// user's nickname, `exchangeSlug` the webhook identifier; there is no `platform` field.
+const BYBIT_LIVE = '6512ab34cd56ef7890abcdef'
+const BYBIT_PAPER = '6512ab34cd56ef7890abcd00'
+const BITGET_PAPER = '69576196575b2082dd0c411b'
+const bybitLive = { id: BYBIT_LIVE, name: 'bybit', accountLabel: 'Bybit Main', exchangeSlug: 'bybit-main', exchangeType: 'futures', isPaper: false, environment: 'live', status: 'active' }
+const bybitPaper = { id: BYBIT_PAPER, name: 'bybit', accountLabel: 'Bybit Paper', exchangeSlug: 'bybit-paper-1a2b3c', exchangeType: 'futures', isPaper: true, environment: 'simulated', status: 'active' }
+const bitgetPaper = { id: BITGET_PAPER, name: 'bitget', accountLabel: 'Bitget Practice', exchangeSlug: 'onboarding-paper-abc123-1733400000000', exchangeType: 'futures', isPaper: true, environment: 'simulated', status: 'active' }
+const MARKETS = { symbols: ['BTC/USDT:USDT', 'ETH/USDT:USDT'], timeframes: ['1h'] }
+
 describe('search_markets', () => {
   it('finds a match from the real { symbols: string[] } shape returned by GET /api/exchanges/:id/markets', async () => {
     // This is the actual production response shape (src/app/api/exchanges/[id]/markets/route.ts,
@@ -35,7 +46,7 @@ describe('search_markets', () => {
     mockApi.mockResolvedValue({ symbols: ['BTC/USDT', 'ETH/USDT', 'HYPE/USDC:USDC'], timeframes: ['1h'] })
 
     const handler = getToolHandler('search_markets')
-    const result = await handler({ query: 'HYPE', exchange: 'ex1' })
+    const result = await handler({ query: 'HYPE', exchange: BYBIT_LIVE })
 
     const parsed = JSON.parse(await textOf(result))
     expect(parsed).toEqual([{ symbol: 'HYPE/USDC:USDC', base: 'HYPE', quote: 'USDC', type: 'swap' }])
@@ -45,7 +56,7 @@ describe('search_markets', () => {
     mockApi.mockResolvedValue({ symbols: ['BTC/USDT'], timeframes: [] })
 
     const handler = getToolHandler('search_markets')
-    const result = await handler({ query: 'BTC', exchange: 'ex1' })
+    const result = await handler({ query: 'BTC', exchange: BYBIT_LIVE })
 
     const parsed = JSON.parse(await textOf(result))
     expect(parsed).toEqual([{ symbol: 'BTC/USDT', base: 'BTC', quote: 'USDT', type: 'spot' }])
@@ -55,7 +66,7 @@ describe('search_markets', () => {
     mockApi.mockResolvedValue({ symbols: Array.from({ length: 30 }, (_, i) => `COIN${i}/USDT`) })
 
     const handler = getToolHandler('search_markets')
-    const result = await handler({ query: 'coin', exchange: 'ex1' })
+    const result = await handler({ query: 'coin', exchange: BYBIT_LIVE })
 
     const parsed = JSON.parse(await textOf(result))
     expect(parsed).toHaveLength(20)
@@ -65,9 +76,88 @@ describe('search_markets', () => {
     mockApi.mockResolvedValue({ symbols: ['BTC/USDT'] })
 
     const handler = getToolHandler('search_markets')
-    const result = await handler({ query: 'ZZZ', exchange: 'ex1' })
+    const result = await handler({ query: 'ZZZ', exchange: BYBIT_LIVE })
 
     expect(await textOf(result)).toBe('No markets found matching "ZZZ".')
+  })
+
+  it('sends an account ID straight to the markets route, with no /api/exchanges lookup', async () => {
+    mockApi.mockResolvedValue(MARKETS)
+
+    await getToolHandler('search_markets')({ query: 'BTC', exchange: BYBIT_LIVE.toUpperCase() })
+
+    expect(mockApi).toHaveBeenCalledTimes(1)
+    expect(mockApi).toHaveBeenCalledWith(`/api/exchanges/${BYBIT_LIVE.toUpperCase()}/markets`)
+  })
+
+  it('resolves a platform name to the caller\'s one account on it -- regression: "bybit" went into the path as is and the route (account IDs only) answered 404', async () => {
+    mockApi
+      .mockResolvedValueOnce({ docs: [bybitLive, bitgetPaper], totalDocs: 2 })
+      .mockResolvedValueOnce(MARKETS)
+
+    const result = await getToolHandler('search_markets')({ query: 'BTC', exchange: 'Bybit' })
+
+    expect(mockApi).toHaveBeenNthCalledWith(1, '/api/exchanges')
+    expect(mockApi).toHaveBeenNthCalledWith(2, `/api/exchanges/${BYBIT_LIVE}/markets`)
+    expect(JSON.parse(await textOf(result))).toEqual([{ symbol: 'BTC/USDT:USDT', base: 'BTC', quote: 'USDT', type: 'swap' }])
+  })
+
+  it('resolves an account label or an exchange slug as list_exchanges shows them', async () => {
+    mockApi.mockResolvedValueOnce({ docs: [bybitLive, bybitPaper, bitgetPaper] }).mockResolvedValueOnce(MARKETS)
+    await getToolHandler('search_markets')({ query: 'BTC', exchange: 'bybit paper' })
+    expect(mockApi).toHaveBeenLastCalledWith(`/api/exchanges/${BYBIT_PAPER}/markets`)
+
+    mockApi.mockResolvedValueOnce({ docs: [bybitLive, bybitPaper, bitgetPaper] }).mockResolvedValueOnce(MARKETS)
+    await getToolHandler('search_markets')({ query: 'BTC', exchange: ' bybit-main ' })
+    expect(mockApi).toHaveBeenLastCalledWith(`/api/exchanges/${BYBIT_LIVE}/markets`)
+  })
+
+  it('refuses a platform name a paper and a live account share, naming both, and never calls the markets route', async () => {
+    // A field that must never reach a message, even if a response ever carried it.
+    mockApi.mockResolvedValueOnce({ docs: [{ ...bybitLive, apiKey: 'SHOULD-NOT-APPEAR' }, bybitPaper, bitgetPaper] })
+
+    const result = await getToolHandler('search_markets')({ query: 'BTC', exchange: 'bybit' })
+
+    expect(result.isError).toBe(true)
+    const { error } = JSON.parse(await textOf(result))
+    expect(error.code).toBe('EXCHANGE_AMBIGUOUS')
+    expect(error.message).toContain(`${BYBIT_LIVE} (Bybit Main, bybit, live)`)
+    expect(error.message).toContain(`${BYBIT_PAPER} (Bybit Paper, bybit, paper)`)
+    expect(error.message).not.toContain(BITGET_PAPER)
+    expect(error.message).not.toContain('SHOULD-NOT-APPEAR')
+    expect(mockApi).toHaveBeenCalledTimes(1)
+    expect(mockApi).not.toHaveBeenCalledWith(expect.stringContaining('/markets'))
+  })
+
+  it('answers EXCHANGE_NOT_FOUND for a name none of the caller\'s accounts has, and never calls the markets route', async () => {
+    mockApi.mockResolvedValueOnce({ docs: [bybitLive, bitgetPaper] })
+
+    const result = await getToolHandler('search_markets')({ query: 'BTC', exchange: 'kraken' })
+
+    expect(result.isError).toBe(true)
+    expect(JSON.parse(await textOf(result)).error.code).toBe('EXCHANGE_NOT_FOUND')
+    expect(mockApi).toHaveBeenCalledTimes(1)
+  })
+
+  it('encodes the account ID as one path segment', async () => {
+    mockApi.mockResolvedValueOnce({ docs: [{ id: 'odd/id?x=1#y', name: 'weird' }] }).mockResolvedValueOnce(MARKETS)
+
+    await getToolHandler('search_markets')({ query: 'BTC', exchange: 'weird' })
+
+    expect(mockApi).toHaveBeenLastCalledWith('/api/exchanges/odd%2Fid%3Fx%3D1%23y/markets')
+  })
+})
+
+describe('list_exchanges', () => {
+  it('shows the platform (the docs carry it in `name`), account label, exchange slug and account type: the names search_markets accepts', async () => {
+    mockApi.mockResolvedValueOnce({ docs: [bybitLive, bitgetPaper], totalDocs: 2 })
+
+    const result = await getToolHandler('list_exchanges')({})
+
+    expect(JSON.parse(await textOf(result))).toEqual([
+      { id: BYBIT_LIVE, name: 'bybit', platform: 'bybit', accountLabel: 'Bybit Main', exchangeSlug: 'bybit-main', exchangeType: 'futures', status: 'active', isPaper: false },
+      { id: BITGET_PAPER, name: 'bitget', platform: 'bitget', accountLabel: 'Bitget Practice', exchangeSlug: 'onboarding-paper-abc123-1733400000000', exchangeType: 'futures', status: 'active', isPaper: true },
+    ])
   })
 })
 

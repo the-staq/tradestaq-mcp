@@ -86,6 +86,19 @@ describe('get_trade_history', () => {
     expect(mockApi).toHaveBeenNthCalledWith(2, `/api/trades/history?exchangeId=${BITGET}&symbol=HYPE&limit=20&page=1`)
   })
 
+  it('resolves an account label against the real /api/exchanges doc shape (`name` is the platform slug; there is no `platform` field)', async () => {
+    mockApi
+      .mockResolvedValueOnce({ docs: [
+        { id: BITGET, name: 'bitget', accountLabel: 'Bitget Elite Trader', exchangeSlug: 'bitget-elite', isPaper: false },
+        { id: '69575c63575b2082dd0c40ea', name: 'bitget', accountLabel: 'Bitget Paper', exchangeSlug: 'bitget-paper-1a2b3c', isPaper: true },
+      ], totalDocs: 2 })
+      .mockResolvedValueOnce({ trades: [], pagination: { hasMore: false } })
+
+    await getToolHandler('get_trade_history')({ exchange: 'bitget elite trader', limit: 20, page: 1 })
+
+    expect(mockApi).toHaveBeenNthCalledWith(2, `/api/trades/history?exchangeId=${BITGET}&limit=20&page=1`)
+  })
+
   it('refuses a name that matches more than one account instead of guessing, and one that matches none', async () => {
     const accounts = { docs: [{ id: 'a'.repeat(24), name: 'Bybit Main', platform: 'bybit' }, { id: 'b'.repeat(24), name: 'Bybit Paper', platform: 'bybit' }] }
     mockApi.mockResolvedValueOnce(accounts)

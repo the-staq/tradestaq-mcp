@@ -2,10 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { api } from '../api.js'
 import { jsonResult, withErrorHandling } from '../helpers.js'
+import { OBJECT_ID, resolveExchangeId } from '../resolve-exchange.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-
-// An exchange account ID (a MongoDB ObjectId), as list_exchanges returns it.
-const OBJECT_ID = /^[a-f0-9]{24}$/i
 
 async function defaultExchangeId(): Promise<string> {
   try {
@@ -69,16 +67,24 @@ export function registerMarketTools(server: McpServer) {
     })
   }))
 
-  server.tool('list_exchanges', 'List your connected exchange accounts with their IDs, platform names, and status.', {}, withErrorHandling(async () => {
+  server.tool('list_exchanges', 'List your connected exchange accounts with their IDs, platform names, account labels, exchange slugs, account type, and status.', {}, withErrorHandling(async () => {
     const data = await api<any>('/api/exchanges')
     const exchanges = data.exchanges || data.docs || []
     if (!exchanges.length) return { content: [{ type: 'text' as const, text: 'No exchanges connected. Connect one at https://www.tradestaq.com/dashboard/exchanges' }] }
+    // The web route's docs carry the platform in `name` (the ccxt slug) and no `platform`
+    // field, so `platform` falls back to it. accountLabel and exchangeSlug are the other
+    // names the `exchange` argument of search_markets and get_trade_history accepts.
+    // isPaper is always a boolean: `e.isPaper || e.paperTrading` left it out for a live
+    // account, so the list never said which account was live.
     return jsonResult(exchanges.map((e: any) => ({
       id: e.id || e._id,
       name: e.name,
-      platform: e.platform,
+      platform: e.platform || e.name,
+      accountLabel: e.accountLabel,
+      exchangeSlug: e.exchangeSlug,
+      exchangeType: e.exchangeType,
       status: e.status,
-      isPaper: e.isPaper || e.paperTrading,
+      isPaper: e.isPaper === true || e.isPaper === 'true' || e.paperTrading === true,
     })))
   }))
 
@@ -129,17 +135,21 @@ export function registerMarketTools(server: McpServer) {
     }),
   )
 
-  server.tool('search_markets', 'Search for trading pairs on a specific exchange. Use list_exchanges to find your exchange IDs.', {
+  server.tool('search_markets', 'Search the trading pairs of one of your connected exchange accounts (up to 20 matches): the venue\'s active markets of the account\'s type, spot pairs for a spot account and swaps/futures for a futures account. Read-only.', {
     query: z.string().describe('Search query (e.g. "BTC", "ETH/USDT")'),
-    exchange: z.string().describe('Filter by exchange'),
-  }, withErrorHandling(async ({ query, exchange }) => {
-    // GET /api/exchanges/:id/markets (list mode, no `symbol` param) returns
-    // { symbols: string[], timeframes: string[] } — plain unified-symbol
-    // strings, not objects. There's no separate base/quote/type breakdown at
-    // this endpoint (that only comes back from the single-symbol query mode),
+    exchange: z.string().describe('One of your connected exchange accounts: its account ID from list_exchanges, or a platform name (e.g. "bybit"), account label or exchange slug as list_exchanges shows it. A name that matches more than one account (e.g. a paper and a live account on the same platform) is refused with the candidates listed: pass the account ID then.'),
+  }, { title: 'Search Markets', readOnlyHint: true, openWorldHint: true }, withErrorHandling(async ({ query, exchange }) => {
+    // The route (GET /api/exchanges/[id]/markets) resolves only an ACCOUNT ID
+    // (Payload findByID): a platform name such as "bybit" got a 404. So a name
+    // is resolved to the caller's one matching account first, and the ID is
+    // encoded as a path segment.
+    const exchangeId = await resolveExchangeId(exchange)
+    // List mode (no `symbol` param) returns { symbols: string[], timeframes: string[] }:
+    // plain unified-symbol strings, not objects. There's no separate base/quote/type
+    // breakdown at this endpoint (that only comes back from the single-symbol query mode),
     // so derive it from the ccxt symbol format instead: "BTC/USDT" or
     // "BTC/USDC:USDC" (a ':SETTLE' suffix marks a swap/future).
-    const data = await api<any>(`/api/exchanges/${exchange}/markets`)
+    const data = await api<any>(`/api/exchanges/${encodeURIComponent(exchangeId)}/markets`)
     const symbols: string[] = data.symbols || []
     const matches = symbols
       .filter((s) => s.toUpperCase().includes(query.toUpperCase()))
