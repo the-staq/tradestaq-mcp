@@ -25,6 +25,59 @@ const MAX_RETRIES = 2
 
 const SAFE_ERROR_CODE = /^[a-z0-9_]{1,64}$/i
 
+/**
+ * Why `path` is not a well-formed API path, or undefined when it is. api() refuses to send one
+ * that is not, however it was built: it must start with /api/, and its path part (before any
+ * "?" or "#") may have no empty, "." or ".." segment, no backslash and no encoded ".", "/", "\"
+ * or "%" (%2e, %2f, %5c, %25 in either case). No control character anywhere, query included. The
+ * query is otherwise not checked: an encoded value there is normal (e.g. symbol=BTC%2FUSDT).
+ */
+export function unsafePathReason(path: unknown): string | undefined {
+  if (typeof path !== 'string' || !path.startsWith('/api/')) return 'it does not start with /api/'
+  if (/\p{Cc}/u.test(path)) return 'it contains a control character'
+  const pathPart = path.split(/[?#]/, 1)[0]
+  if (pathPart.includes('\\')) return 'it contains a backslash'
+  if (/%(?:2e|2f|5c|25)/i.test(pathPart)) return 'it contains an encoded ".", "/", "\\" or "%"'
+  for (const segment of pathPart.split('/').slice(1)) {
+    if (segment === '') return 'it has an empty segment'
+    if (segment === '.' || segment === '..') return 'it has a "." or ".." segment'
+  }
+  return undefined
+}
+
+/** Whether `res` is a redirect (3xx). Every request is sent with redirect: 'manual', so none is followed. */
+export function isRedirect(res: Response): boolean {
+  return typeof res.status === 'number' && res.status >= 300 && res.status < 400
+}
+
+// The longest host a redirect error names.
+const MAX_HOST = 100
+
+/**
+ * The error for a redirect answer. The TradeStaq API does not redirect its routes, so a redirect
+ * means the base URL points at the wrong place (another host, http instead of https, a path).
+ * The request is not repeated at the new location; the message names only the host the redirect
+ * points to (no path, query or header).
+ */
+export function redirectError(res: Response, requestUrl: string): ApiError {
+  const location = res.headers && typeof res.headers.get === 'function' ? res.headers.get('location') : null
+  let host = ''
+  try {
+    if (location) host = new URL(location, requestUrl).host
+  } catch {
+    // An unparseable Location: no host to name.
+  }
+  const target = host ? ` to ${host.length > MAX_HOST ? `${host.slice(0, MAX_HOST)}…` : host}` : ''
+  // Not read, so the connection is released.
+  res.body?.cancel().catch(() => {})
+  return new ApiError(
+    res.status,
+    'UNEXPECTED_REDIRECT',
+    `The TradeStaq API answered with a redirect (HTTP ${res.status})${target}, which is not followed. Check the API base URL (TRADESTAQ_BASE_URL, or baseUrl in ~/.tradestaq/mcp-config.json; the default is https://www.tradestaq.com).`,
+    false,
+  )
+}
+
 /** A server-provided error code safe to put in front of the agent: a short identifier, nothing else. */
 export function isSafeErrorCode(code: unknown): code is string {
   return typeof code === 'string' && SAFE_ERROR_CODE.test(code)
@@ -109,6 +162,8 @@ async function oauthRefreshOnce(refusedToken?: string): Promise<boolean> {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
       signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+      // A redirect is not followed: it is not ok, so no refresh happens (and nothing is cleared).
+      redirect: 'manual',
     })
     if (!res.ok) {
       // invalid_grant → the refresh token is expired, revoked, or reuse-detected.
@@ -178,6 +233,7 @@ async function refreshTokenIfNeeded(): Promise<void> {
         Authorization: `Bearer ${config.token}`,
         'Content-Type': 'application/json',
       },
+      redirect: 'manual',
     })
 
     if (res.ok) {
@@ -254,6 +310,11 @@ export async function api<T = unknown>(
   path: string,
   options: ApiOptions = {},
 ): Promise<T> {
+  // Checked before anything else (no token refresh, no request) for every call site.
+  const unsafe = unsafePathReason(path)
+  if (unsafe) {
+    throw new ApiError(400, 'INVALID_REQUEST_PATH', `Request not sent: the API path is malformed (${unsafe}). Check the identifiers passed to this tool.`, false)
+  }
   const store = requestContext.getStore()
   // Stdio mode: proactively rotate BEFORE reading the token, so an expired
   // access token is refreshed rather than sent stale. No-op when a per-request
@@ -299,7 +360,11 @@ export async function api<T = unknown>(
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
         signal: controller.signal,
+        // Never followed: a redirect is refused below (redirectError), not retried.
+        redirect: 'manual',
       })
+
+      if (isRedirect(res)) throw redirectError(res, url)
 
       // Parse the body defensively. A proxy or gateway can return HTML/text
       // (e.g. a 502 page) where we expect JSON; never let a parse failure

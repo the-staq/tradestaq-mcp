@@ -139,12 +139,18 @@ describe('search_markets', () => {
     expect(mockApi).toHaveBeenCalledTimes(1)
   })
 
-  it('encodes the account ID as one path segment', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [{ id: 'odd/id?x=1#y', name: 'weird' }] }).mockResolvedValueOnce(MARKETS)
+  it('checks the shape of the resolved account ID before it goes into the path', async () => {
+    mockApi.mockResolvedValueOnce({ docs: [{ id: 'odd/id?x=1#y', name: 'weird' }] })
 
-    await getToolHandler('search_markets')({ query: 'BTC', exchange: 'weird' })
+    const result = await getToolHandler('search_markets')({ query: 'BTC', exchange: 'weird' })
 
-    expect(mockApi).toHaveBeenLastCalledWith('/api/exchanges/odd%2Fid%3Fx%3D1%23y/markets')
+    expect(result.isError).toBe(true)
+    const error = JSON.parse(await textOf(result)).error
+    expect(error.code).toBe('INVALID_ARGUMENTS')
+    expect(error.message.startsWith('Invalid identifier for exchange: expected a 24-character hexadecimal ID')).toBe(true)
+    // Only the account lookup: the markets route is never called.
+    expect(mockApi).toHaveBeenCalledTimes(1)
+    expect(mockApi).toHaveBeenCalledWith('/api/exchanges')
   })
 })
 

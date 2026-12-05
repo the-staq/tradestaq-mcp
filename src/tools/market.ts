@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { api } from '../api.js'
 import { jsonResult, withErrorHandling } from '../helpers.js'
-import { OBJECT_ID, resolveExchangeId } from '../resolve-exchange.js'
+import { OBJECT_ID, pathId } from '../path-id.js'
+import { resolveExchangeId } from '../resolve-exchange.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
 async function defaultExchangeId(): Promise<string> {
@@ -141,15 +142,15 @@ export function registerMarketTools(server: McpServer) {
   }, { title: 'Search Markets', readOnlyHint: true, openWorldHint: true }, withErrorHandling(async ({ query, exchange }) => {
     // The route (GET /api/exchanges/[id]/markets) resolves only an ACCOUNT ID
     // (Payload findByID): a platform name such as "bybit" got a 404. So a name
-    // is resolved to the caller's one matching account first, and the ID is
-    // encoded as a path segment.
+    // is resolved to the caller's one matching account first, and the ID goes
+    // through pathId like any other.
     const exchangeId = await resolveExchangeId(exchange)
     // List mode (no `symbol` param) returns { symbols: string[], timeframes: string[] }:
     // plain unified-symbol strings, not objects. There's no separate base/quote/type
     // breakdown at this endpoint (that only comes back from the single-symbol query mode),
     // so derive it from the ccxt symbol format instead: "BTC/USDT" or
     // "BTC/USDC:USDC" (a ':SETTLE' suffix marks a swap/future).
-    const data = await api<any>(`/api/exchanges/${encodeURIComponent(exchangeId)}/markets`)
+    const data = await api<any>(`/api/exchanges/${pathId(exchangeId, 'id', 'exchange')}/markets`)
     const symbols: string[] = data.symbols || []
     const matches = symbols
       .filter((s) => s.toUpperCase().includes(query.toUpperCase()))

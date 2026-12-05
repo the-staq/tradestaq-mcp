@@ -138,6 +138,29 @@ describe('normalizeBaseUrl (apex→www)', () => {
     expect(configModule.normalizeBaseUrl('http://localhost:3002')).toBe('http://localhost:3002')
   })
 
+  it('drops a trailing "/" so paths are not appended after a double slash', async () => {
+    const { configModule } = await freshImport()
+    expect(configModule.normalizeBaseUrl('https://www.tradestaq.com/')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('https://www.tradestaq.com//')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('https://tradestaq.com/')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('http://localhost:3002/')).toBe('http://localhost:3002')
+  })
+
+  it('loadConfig drops a trailing "/" from the env override', async () => {
+    const { configModule, fs } = await freshImport()
+    ;(fs.readFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      throw new Error('ENOENT')
+    })
+    const prev = process.env.TRADESTAQ_BASE_URL
+    process.env.TRADESTAQ_BASE_URL = 'https://staging.example/'
+    try {
+      expect(configModule.loadConfig().baseUrl).toBe('https://staging.example')
+    } finally {
+      if (prev === undefined) delete process.env.TRADESTAQ_BASE_URL
+      else process.env.TRADESTAQ_BASE_URL = prev
+    }
+  })
+
   it('loadConfig normalizes an apex baseUrl from the config file', async () => {
     const { configModule, fs } = await freshImport()
     ;(fs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(

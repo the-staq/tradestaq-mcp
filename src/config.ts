@@ -40,8 +40,10 @@ export function configFilePath(): string {
 // www-forcing in the site's .well-known/oauth-* routes; a stray apex value from
 // ANY source (stale config file, env override, user input) can no longer strip
 // auth. Non-apex hosts (staging, self-hosted, custom) are left untouched.
+// A trailing "/" is dropped too: paths are appended as "/api/...", and "//api/..." gets a
+// redirect, which requests do not follow.
 export function normalizeBaseUrl(url: string): string {
-  return url.replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com')
+  return url.replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com').replace(/\/+$/, '')
 }
 
 function readConfig(): McpConfig {

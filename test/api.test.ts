@@ -412,3 +412,76 @@ describe('api request-context (hosted per-request token)', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
+
+describe('api request path check', () => {
+  const ID = '6b0700000000000000000001'
+
+  it.each([
+    ['a "." segment', `/api/bots/./${ID}`],
+    ['a ".." segment', `/api/bots/../exchanges`],
+    ['a ".." segment at the end', `/api/bots/${ID}/..`],
+    ['a ".." segment before a query', `/api/bots/..?x=1`],
+    ['an encoded "."', `/api/bots/%2e%2e/x`],
+    ['an encoded "." in upper case', `/api/bots/%2E%2E`],
+    ['an encoded "." beside a plain one', `/api/bots/.%2e`],
+    ['an encoded "/"', `/api/bots/${ID}%2fstatus`],
+    ['an encoded "/" in upper case', `/api/bots/${ID}%2Fstatus`],
+    ['an encoded "\\"', `/api/bots/${ID}%5cstatus`],
+    ['an encoded "\\" in upper case', `/api/bots/${ID}%5Cstatus`],
+    ['an encoded "%"', `/api/bots/%252e%252e`],
+    ['a backslash', `/api/bots/${ID}\\status`],
+    ['an empty segment', `/api//bots/${ID}`],
+    ['an empty segment in the middle', `/api/bots//${ID}`],
+    ['a trailing "/"', `/api/bots/`],
+    ['a trailing "/" before a query', `/api/bots/?limit=1`],
+    ['a newline', `/api/bots/${ID}\n`],
+    ['a carriage return in the query', `/api/bots?x=a\rb`],
+    ['a tab in the query', `/api/bots?x=a\tb`],
+    ['a NUL', `/api/bots/a\u0000b`],
+    ['DEL', `/api/bots/a\u007fb`],
+    ['a C1 control character', `/api/bots/a\u0085b`],
+    ['no leading "/api/"', 'api/bots'],
+    ['a bare "/api"', '/api'],
+    ['text before the path', '@example.com/api/bots'],
+    ['a host-like start', '.example.com/api/bots'],
+    ['a relative start', '../api/bots'],
+  ])('refuses %s before anything is sent', async (_name, path) => {
+    let err: unknown
+    try { await api(path) } catch (e) { err = e }
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 400, code: 'INVALID_REQUEST_PATH', retryable: false })
+    expect((err as ApiError).message.startsWith('Request not sent: the API path is malformed (')).toBe(true)
+    expect((err as ApiError).message).not.toContain('/api/bots')
+    expect(mockFetch).not.toHaveBeenCalled()
+    // Before the token is even read.
+    expect(mockLoadConfig).not.toHaveBeenCalled()
+  })
+
+  it('refuses a malformed path with retry: false and in a hosted request too', async () => {
+    await expect(api('/api/bots/..', { retry: false, method: 'POST' })).rejects.toMatchObject({ code: 'INVALID_REQUEST_PATH', retryable: false })
+    await requestContext.run({ token: 'req-tok' }, async () => {
+      await expect(api('/api/bots/%2e%2e')).rejects.toMatchObject({ code: 'INVALID_REQUEST_PATH', retryable: false })
+    })
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    `/api/bots/${ID}`,
+    `/api/bots/${ID.toUpperCase()}/status`,
+    '/api/tradedroid/strategies/trade-wind_2',
+    `/api/bots/${ID}/runs?limit=5&cursor=a..b`,
+    '/api/trading/price?symbol=BTC%2FUSDT',
+    '/api/strategy-lab?jobId=a%2Eb%5Cc&detail=summary',
+    '/api/user-strategies?search=a/../b&path=%2e%2e',
+    '/api/user-strategies?search=a\\b',
+    '/api/bots/a..b',
+    '/api/bots/.hidden',
+    '/api/exchanges#fragment',
+  ])('sends %s as it is', async (path) => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ ok: 1 }) })
+    await expect(api(path)).resolves.toEqual({ ok: 1 })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockFetch.mock.calls[0][0]).toBe(`https://tradestaq.com${path}`)
+    expect(mockFetch.mock.calls[0][1].redirect).toBe('manual')
+  })
+})
