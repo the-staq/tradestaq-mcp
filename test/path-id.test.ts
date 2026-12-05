@@ -367,12 +367,7 @@ describe('valid identifiers build the same paths as before', () => {
 })
 
 // --- every identifier in an API path goes through pathId ------------------------------------
-
-// Path values that are not tool arguments: the server's own ID for the backtest it just queued,
-// polled by what_if_backtest. Exact counts. (api() checks that path too, like every other.)
-const NOT_TOOL_ARGUMENTS = [
-  { file: 'src/tools/backtest.ts', expr: 'jobId', count: 1 },
-]
+// Tool arguments and IDs from the server's replies alike; there is no exception.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -392,25 +387,45 @@ const PATH_END = /[?#\s"'`()<>]/
 /** String constants (`const X = '...'`, and string properties of `const X = { y: '...' }`), by name. */
 type Constants = Map<string, string>
 
-function stringOf(node: ts.Node | undefined): string | undefined {
-  return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : undefined
+/** `node` without the wrappers that leave its value as it is: parentheses, `as`, `<T>`, `satisfies`, `!`. */
+function unwrap(node: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)
+    || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)) node = node.expression
+  return node
 }
 
+function stringOf(node: ts.Expression | undefined): string | undefined {
+  const inner = node && unwrap(node)
+  return inner && (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) ? inner.text : undefined
+}
+
+/**
+ * String constants by name. With `withVariables`, also `let` and `var` and later plain assignments
+ * (`p = '/api/...'`); a name keeps a value that holds API text once it has had one.
+ */
 function collectConstants(sf: ts.SourceFile, withVariables = false): Constants {
   const out: Constants = new Map()
+  const remember = (name: string, text: string) => {
+    if (!withVariables || !API_TEXT.test(out.get(name) ?? '')) out.set(name, text)
+  }
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclarationList(node) && (withVariables || node.flags & ts.NodeFlags.Const)) {
       for (const d of node.declarations) {
         if (!ts.isIdentifier(d.name) || !d.initializer) continue
-        const text = stringOf(d.initializer)
-        if (text !== undefined) out.set(d.name.text, text)
-        if (ts.isObjectLiteralExpression(d.initializer)) {
-          for (const prop of d.initializer.properties) {
+        const init = unwrap(d.initializer)
+        const text = stringOf(init)
+        if (text !== undefined) remember(d.name.text, text)
+        if (ts.isObjectLiteralExpression(init)) {
+          for (const prop of init.properties) {
             const value = ts.isPropertyAssignment(prop) ? stringOf(prop.initializer) : undefined
-            if (value !== undefined && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) out.set(`${d.name.text}.${prop.name.text}`, value)
+            if (value !== undefined && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) remember(`${d.name.text}.${prop.name.text}`, value)
           }
         }
       }
+    }
+    if (withVariables && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)) {
+      const text = stringOf(node.right)
+      if (text !== undefined) remember(node.left.text, text)
     }
     ts.forEachChild(node, visit)
   }
@@ -419,27 +434,34 @@ function collectConstants(sf: ts.SourceFile, withVariables = false): Constants {
 }
 
 function isPathIdCall(node: ts.Expression): boolean {
-  return ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'pathId'
+  const inner = unwrap(node)
+  return ts.isCallExpression(inner) && ts.isIdentifier(inner.expression) && inner.expression.text === 'pathId'
 }
+
+// Calls that build a string from their receiver and arguments: `.join` (an array, path.join,
+// path.posix.join), `.replace` / `.replaceAll` (a placeholder filled in), `format` (util.format).
+// None may be given API path text.
+const PATH_BUILDERS = new Set(['join', 'replace', 'replaceAll', 'format'])
 
 /**
  * Every API path a source file builds: the interpolations in the path part of each template
  * (constants it names count as text, so `${BOTS}/${id}` is seen), and the constructions that
- * cannot be checked that way (`+`, `.concat`, an array joined into a path), which are refused.
+ * cannot be checked that way (`+`, `.concat`, an array joined into a path, a join, replace or
+ * format call), which are refused.
  */
 function scanApiPaths(code: string, file: string, shared: Constants = new Map()) {
   const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
   const local = collectConstants(sf)
-  // `let` and `var` too, for the start value of a path appended to with +=.
+  // `let` and `var` too (and later assignments), for a path that is reassigned or appended to.
   const variables = collectConstants(sf, true)
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart()).line + 1
   // The text a node stands for, when it is known without running the code.
-  const textOf = (node: ts.Expression): string | undefined => {
+  const textOf = (expr: ts.Expression): string | undefined => {
+    const node = unwrap(expr)
     const literal = stringOf(node)
     if (literal !== undefined) return literal
-    if (ts.isParenthesizedExpression(node)) return textOf(node.expression)
     const name = ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? node.getText(sf) : undefined
-    if (name !== undefined) return local.get(name) ?? shared.get(name)
+    if (name !== undefined) return local.get(name) ?? shared.get(name) ?? variables.get(name)
     if (ts.isConditionalExpression(node)) {
       return [textOf(node.whenTrue), textOf(node.whenFalse)].find((t) => t !== undefined && API_TEXT.test(t))
     }
@@ -450,6 +472,9 @@ function scanApiPaths(code: string, file: string, shared: Constants = new Map())
     const text = textOf(node)
     return text !== undefined && API_TEXT.test(text)
   }
+  // API path text, or an expression with some inside it (e.g. Array.of('/api/bots', id)).
+  const mentionsApiText = (node: ts.Node): boolean =>
+    (ts.isExpression(node) && isApiText(node)) || ts.forEachChild(node, (child) => mentionsApiText(child) || undefined) === true
 
   const found: Array<{ expr: string, line: number, checked: boolean }> = []
   const refused: Array<{ what: string, line: number }> = []
@@ -488,9 +513,16 @@ function scanApiPaths(code: string, file: string, shared: Constants = new Map())
       && (isApiText(node.right) || (ts.isIdentifier(node.left) && API_TEXT.test(variables.get(node.left.text) ?? '')))) {
       refused.push({ what: 'appends to an API path', line: lineOf(node) })
     }
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.name.text === 'concat' && isApiText(node.expression.expression)) {
-      refused.push({ what: 'builds an API path with concat()', line: lineOf(node) })
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression)
+      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined
+      const receiver = ts.isPropertyAccessExpression(callee) ? callee.expression : undefined
+      if (name === 'concat' && receiver && isApiText(receiver)) {
+        refused.push({ what: 'builds an API path with concat()', line: lineOf(node) })
+      }
+      if (name !== undefined && PATH_BUILDERS.has(name) && [receiver, ...node.arguments].some((n) => n !== undefined && mentionsApiText(n))) {
+        refused.push({ what: `builds an API path with ${name}()`, line: lineOf(node) })
+      }
     }
     if (ts.isArrayLiteralExpression(node) && node.elements.some((e) => isApiText(e))
       && node.elements.some((e) => stringOf(e) === undefined && !isPathIdCall(e) && !isApiText(e))) {
@@ -539,6 +571,35 @@ describe('API path scan', () => {
     ['a pathId result followed by the raw value', 'api(`/api/bots/${pathId(id)}${id}`)'],
     ['concat() on a pathId result', 'api(`/api/bots/${pathId(id).concat(id)}`)'],
     ['a value passed through another function', 'api(`/api/bots/${String(id)}`)'],
+    // Wrappers that leave the value as it is.
+    ['an "as const" constant', "const BOTS = '/api/bots/' as const\napi(`${BOTS}${id}`)"],
+    ['an "as const" template constant', 'const BOTS = `/api/bots/` as const\napi(`${BOTS}${id}/status`)'],
+    ['a "satisfies" constant', "const BOTS = '/api/bots/' satisfies string\napi(`${BOTS}${id}`)"],
+    ['a parenthesised constant', "const BOTS = ('/api/bots/')\napi(`${BOTS}${id}`)"],
+    ['a type-asserted constant', "const BOTS = <string>'/api/bots/'\napi(`${BOTS}${id}`)"],
+    ['an "as const" constant object', "const PATHS = { bots: '/api/bots' } as const\napi(`${PATHS.bots}/${id}`)"],
+    ['an "as const" constant property', "const PATHS = { bots: '/api/bots' as const }\napi(`${PATHS.bots}/${id}`)"],
+    ['concatenation onto a cast', "api(('/api/bots/' as string) + id)"],
+    ['concatenation onto a parenthesised constant', "const BOTS = '/api/bots/'\napi((BOTS) + id)"],
+    ['concatenation onto a non-null constant', "const BOTS: string | undefined = '/api/bots/'\napi(BOTS! + id)"],
+    ['concat() on a cast', "api(('/api/bots/' as string).concat(id))"],
+    // Paths reassigned after their declaration.
+    ['reassignment by concatenation', "let p = '/api/bots/'\np = p + id\napi(p)"],
+    ['reassignment by a template', "let p = '/api/bots/'\np = `${p}${id}`\napi(p)"],
+    ['a later assignment, then concatenation', "let p\np = '/api/bots/'\np = p + id\napi(p)"],
+    ['a var reassigned by a template', "var p = '/api/bots'\np = `${p}/${id}/status`\napi(p)"],
+    // String-building calls.
+    ['path.posix.join()', "api(path.posix.join('/api/bots', id))"],
+    ['path.join() on a constant', "const BOTS = '/api/bots'\napi(path.join(BOTS, id))"],
+    ['join()', "api(join('/api/bots', id))"],
+    ['replace() on a path', "api('/api/bots/:id'.replace(':id', id))"],
+    ['replace() on a constant', "const BOT = '/api/bots/:id'\napi(BOT.replace(':id', id))"],
+    ['replaceAll() on a path', "api('/api/bots/:id/:id'.replaceAll(':id', id))"],
+    ['replace() on a template', 'api(`/api/bots/${pathId(id)}/x`.replace("x", id))'],
+    ['format()', "api(format('/api/bots/%s', id))"],
+    ['util.format()', "api(util.format('/api/bots/%s/status', id))"],
+    ['Array.of() joined', "api(Array.of('/api/bots', id).join('/'))"],
+    ['Array.from() joined', "const BOTS = '/api/bots'\napi(Array.from([BOTS]).concat([id]).join('/'))"],
   ])('reports %s', (_name, code) => {
     expect(offendersIn(code)).not.toEqual([])
   })
@@ -553,6 +614,17 @@ describe('API path scan', () => {
     ['text that mentions a path', 'throw new Error(`see /api/bots (${reason})`)'],
     ['a base URL before the path', 'fetch(`${config.baseUrl}/api/oauth/token`)'],
     ['an array of fixed paths', "const ROUTES = ['/api/bots', '/api/exchanges']"],
+    ['an "as const" array of fixed paths', "const ROUTES = ['/api/bots', '/api/exchanges'] as const"],
+    ['a checked identifier after an "as const" constant', "const BOTS = '/api/bots' as const\napi(`${BOTS}/${pathId(id)}`)"],
+    ['a checked identifier after a "satisfies" constant', "const BOTS = '/api/bots/' satisfies string\napi(`${BOTS}${pathId(id)}`)"],
+    ['a parenthesised path with a checked identifier', 'api((`/api/bots/${pathId(id)}`))'],
+    ['a checked identifier with a cast', 'api(`/api/bots/${pathId(id) as string}`)'],
+    ['a fixed path in a variable', "let p = '/api/exchanges'\nif (x) p = '/api/bots'\napi(p)"],
+    ['a path reassigned with a checked identifier', "let p = '/api/bots'\np = `${p}/${pathId(id)}`\napi(p)"],
+    ['join() of lines', "const text = lines.join('\\n')"],
+    ['replace() on other text', "const name = raw.replace(/\\s+/g, ' ')"],
+    ['format() of a number', 'const shown = new Intl.NumberFormat().format(n)'],
+    ['a query built with URLSearchParams', "const params = new URLSearchParams({ q })\napi(`/api/bots?${params}`)"],
   ])('does not report %s', (_name, code) => {
     expect(offendersIn(code)).toEqual([])
   })
@@ -560,7 +632,6 @@ describe('API path scan', () => {
   it('every identifier in an API path goes through pathId', () => {
     const files = sourceFiles(join(ROOT, 'src'))
     const shared = sharedConstants(files)
-    const raw: Record<string, number> = {}
     const offenders: string[] = []
     let checked = 0
     for (const file of files) {
@@ -569,14 +640,10 @@ describe('API path scan', () => {
       for (const { what, line } of refused) offenders.push(`${rel}:${line} ${what}`)
       for (const { expr, line, checked: ok } of found) {
         checked++
-        if (ok) continue
-        const key = `${rel} ${expr}`
-        raw[key] = (raw[key] ?? 0) + 1
-        if (!NOT_TOOL_ARGUMENTS.some((a) => a.file === rel && a.expr === expr)) offenders.push(`${rel}:${line} \${${expr}}`)
+        if (!ok) offenders.push(`${rel}:${line} \${${expr}}`)
       }
     }
     expect(offenders).toEqual([])
-    expect(raw).toEqual(Object.fromEntries(NOT_TOOL_ARGUMENTS.map((a) => [`${a.file} ${a.expr}`, a.count])))
     // The scan sees the paths (a broken scan would pass vacuously).
     expect(checked).toBeGreaterThan(30)
   })

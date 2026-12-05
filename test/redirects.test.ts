@@ -139,6 +139,15 @@ describe('api() and redirects', () => {
     await expect(api('/api/bots')).rejects.toThrow(/redirect \(HTTP 301\), which is not followed/)
   })
 
+  it('a 304 is reported as an unexpected status, not as a redirect', async () => {
+    origin.handle((_req, res) => { res.writeHead(304); res.end() })
+    let err: unknown
+    try { await api('/api/bots') } catch (e) { err = e }
+    expect(err).toMatchObject({ status: 304, code: 'HTTP_304', retryable: false })
+    expect((err as ApiError).message).not.toContain('redirect')
+    expect(origin.requests).toEqual([{ method: 'GET', url: '/api/bots' }])
+  })
+
   it('a normal answer is unchanged', async () => {
     await expect(api('/api/bots')).resolves.toEqual({ ok: true })
     expect(origin.requests).toEqual([{ method: 'GET', url: '/api/bots' }])

@@ -67,7 +67,7 @@ describe('loadConfig', () => {
 describe('saveConfig', () => {
   it('writes JSON and sets cache', async () => {
     const { configModule, fs } = await freshImport()
-    const config = { baseUrl: 'https://tradestaq.com', token: 'newtoken' }
+    const config = { baseUrl: 'https://custom.example', token: 'newtoken' }
 
     configModule.saveConfig(config)
 
@@ -79,6 +79,23 @@ describe('saveConfig', () => {
     // Verify cache is set: loadConfig should NOT call readFileSync
     const loaded = configModule.loadConfig()
     expect(loaded).toEqual(config)
+    expect(fs.readFileSync).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a trailing "/"', 'https://staging.example/', 'https://staging.example'],
+    ['several trailing "/"', 'http://localhost:3002//', 'http://localhost:3002'],
+    ['the apex host', 'https://tradestaq.com', 'https://www.tradestaq.com'],
+    ['the apex host with a trailing "/"', 'https://tradestaq.com/', 'https://www.tradestaq.com'],
+    ['surrounding whitespace', ' https://staging.example/ \n', 'https://staging.example'],
+  ])('writes and caches the base URL normalized (%s)', async (_name, baseUrl, expected) => {
+    const { configModule, fs } = await freshImport()
+
+    configModule.saveConfig({ baseUrl, token: 'newtoken' })
+
+    const writtenJson = (fs.writeFileSync as ReturnType<typeof vi.fn>).mock.calls[0][1]
+    expect(JSON.parse(writtenJson)).toEqual({ baseUrl: expected, token: 'newtoken' })
+    expect(configModule.loadConfig()).toEqual({ baseUrl: expected, token: 'newtoken' })
     expect(fs.readFileSync).not.toHaveBeenCalled()
   })
 })
@@ -144,6 +161,12 @@ describe('normalizeBaseUrl (apex→www)', () => {
     expect(configModule.normalizeBaseUrl('https://www.tradestaq.com//')).toBe('https://www.tradestaq.com')
     expect(configModule.normalizeBaseUrl('https://tradestaq.com/')).toBe('https://www.tradestaq.com')
     expect(configModule.normalizeBaseUrl('http://localhost:3002/')).toBe('http://localhost:3002')
+  })
+
+  it('drops surrounding whitespace', async () => {
+    const { configModule } = await freshImport()
+    expect(configModule.normalizeBaseUrl(' https://tradestaq.com/ ')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('https://staging.example/\n')).toBe('https://staging.example')
   })
 
   it('loadConfig drops a trailing "/" from the env override', async () => {

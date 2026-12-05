@@ -27,15 +27,21 @@ const SAFE_ERROR_CODE = /^[a-z0-9_]{1,64}$/i
 
 /**
  * Why `path` is not a well-formed API path, or undefined when it is. api() refuses to send one
- * that is not, however it was built: it must start with /api/, and its path part (before any
- * "?" or "#") may have no empty, "." or ".." segment, no backslash and no encoded ".", "/", "\"
- * or "%" (%2e, %2f, %5c, %25 in either case). No control character anywhere, query included. The
- * query is otherwise not checked: an encoded value there is normal (e.g. symbol=BTC%2FUSDT).
+ * that is not, however it was built: it must start with /api/, and its path part (before the
+ * "?") may have no whitespace, no empty, "." or ".." segment, no backslash and no encoded ".",
+ * "/", "\" or "%" (%2e, %2f, %5c, %25 in either case). Anywhere: no control character, no
+ * trailing whitespace (URL parsing drops it), no "#" (no call site sends a fragment) and at most
+ * one "?" (it starts the query; query values are encoded, so a second one is never part of one).
+ * The query is otherwise not checked: an encoded value there is normal (e.g. symbol=BTC%2FUSDT).
  */
 export function unsafePathReason(path: unknown): string | undefined {
   if (typeof path !== 'string' || !path.startsWith('/api/')) return 'it does not start with /api/'
   if (/\p{Cc}/u.test(path)) return 'it contains a control character'
-  const pathPart = path.split(/[?#]/, 1)[0]
+  if (path !== path.trimEnd()) return 'it ends with whitespace'
+  if (path.includes('#')) return 'it contains a "#"'
+  const [pathPart, ...query] = path.split('?')
+  if (query.length > 1) return 'it contains more than one "?"'
+  if (/\s/u.test(pathPart)) return 'it contains whitespace'
   if (pathPart.includes('\\')) return 'it contains a backslash'
   if (/%(?:2e|2f|5c|25)/i.test(pathPart)) return 'it contains an encoded ".", "/", "\\" or "%"'
   for (const segment of pathPart.split('/').slice(1)) {
@@ -45,9 +51,13 @@ export function unsafePathReason(path: unknown): string | undefined {
   return undefined
 }
 
-/** Whether `res` is a redirect (3xx). Every request is sent with redirect: 'manual', so none is followed. */
+/**
+ * Whether `res` is a redirect (3xx other than 304). Every request is sent with redirect: 'manual',
+ * so none is followed. A 304 is not a redirect; no request here sends a conditional header, so
+ * one is reported like any other unexpected status.
+ */
 export function isRedirect(res: Response): boolean {
-  return typeof res.status === 'number' && res.status >= 300 && res.status < 400
+  return typeof res.status === 'number' && res.status >= 300 && res.status < 400 && res.status !== 304
 }
 
 // The longest host a redirect error names.

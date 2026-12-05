@@ -437,6 +437,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
       ...config,
       token,
       tokenExpiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+      // Normalized by saveConfig (trailing "/" dropped, apex host to www).
       ...(baseUrl ? { baseUrl } : {}),
     })
     return { content: [{ type: 'text' as const, text: 'Token saved. You can now use all TradeStaq tools.' }] }

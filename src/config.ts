@@ -40,10 +40,10 @@ export function configFilePath(): string {
 // www-forcing in the site's .well-known/oauth-* routes; a stray apex value from
 // ANY source (stale config file, env override, user input) can no longer strip
 // auth. Non-apex hosts (staging, self-hosted, custom) are left untouched.
-// A trailing "/" is dropped too: paths are appended as "/api/...", and "//api/..." gets a
-// redirect, which requests do not follow.
+// Surrounding whitespace and a trailing "/" are dropped too: paths are appended as "/api/...",
+// and "//api/..." gets a redirect, which requests do not follow.
 export function normalizeBaseUrl(url: string): string {
-  return url.replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com').replace(/\/+$/, '')
+  return url.trim().replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com').replace(/\/+$/, '')
 }
 
 function readConfig(): McpConfig {
@@ -88,18 +88,21 @@ export function reloadConfig(): McpConfig {
  * Write the config atomically: a temp file in the same directory, renamed over the old one.
  * A reader in another process sees the old file or the new one, never a half-written one
  * (which reads as "no config": no tokens, no OAuth client). The file is always 0600.
+ * The base URL is normalized here (normalizeBaseUrl), so what is stored and cached is the same
+ * as what loadConfig would read, whichever writer passed it (set_token takes one from the agent).
  */
 export function saveConfig(config: McpConfig): void {
+  const toSave: McpConfig = typeof config.baseUrl === 'string' ? { ...config, baseUrl: normalizeBaseUrl(config.baseUrl) } : config
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
   const tmp = `${CONFIG_FILE}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
   try {
-    fs.writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600, flag: 'wx', flush: true })
+    fs.writeFileSync(tmp, JSON.stringify(toSave, null, 2), { mode: 0o600, flag: 'wx', flush: true })
     fs.renameSync(tmp, CONFIG_FILE)
   } catch (err) {
     fs.rmSync(tmp, { force: true })
     throw err
   }
-  _cache = config
+  _cache = toSave
 }
 
 export function clearToken(): void {

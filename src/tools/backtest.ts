@@ -50,16 +50,18 @@ export function registerBacktestTools(server: McpServer) {
       timeout: 15_000,
     })
 
-    // The server's own ID for the backtest it just queued (used as is in the path below).
+    // The server's own ID for the backtest it just queued: a record ID, the shape
+    // get_backtest_results takes. Anything else is refused before polling.
     const jobId = job.id || job.jobId || job._id
     if (!jobId) return { content: [{ type: 'text' as const, text: 'Backtest started but no job ID returned.' }] }
+    pathId(jobId, 'id', 'jobId')
 
     // Poll for results
     const deadline = Date.now() + 120_000
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 3000))
       try {
-        const result = await api<any>(`/api/backtests/${jobId}`)
+        const result = await api<any>(`/api/backtests/${pathId(jobId, 'id', 'jobId')}`)
         if (result.status === 'completed') {
           const metrics = extractMetrics(result)
           const end = typeof metrics.totalReturnPercent === 'number'

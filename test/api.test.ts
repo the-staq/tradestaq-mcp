@@ -445,6 +445,27 @@ describe('api request path check', () => {
     ['text before the path', '@example.com/api/bots'],
     ['a host-like start', '.example.com/api/bots'],
     ['a relative start', '../api/bots'],
+    ['a trailing space after a ".." segment', '/api/backtests/.. '],
+    ['a trailing space after a "." segment', '/api/backtests/. '],
+    ['a trailing space after a trailing "/"', '/api/bots/ '],
+    ['a trailing space', `/api/bots/${ID} `],
+    ['a trailing space after the query', `/api/bots/${ID}/runs?limit=5 `],
+    ['a trailing no-break space', `/api/bots/.. `],
+    ['a trailing line separator', `/api/bots/.. `],
+    ['a space at the start of the path part', `/api/ bots/${ID}`],
+    ['a space at the start of a segment', `/api/bots/ ${ID}`],
+    ['a space inside a segment', `/api/bots/${ID.slice(0, 12)} ${ID.slice(12)}`],
+    ['a space beside a ".." segment', `/api/bots/.. /exchanges`],
+    ['a space before the query', `/api/bots ?limit=1`],
+    ['a no-break space in the path part', `/api/bots/a b`],
+    ['an ideographic space in the path part', `/api/bots/a　b`],
+    ['a "#" in the path part', `/api/backtests/${ID}#x`],
+    ['a "#" mid-path', `/api/backtests/${ID}#/../bots`],
+    ['a "#" after the query', `/api/bots?limit=1#x`],
+    ['a "#" in a query value', `/api/bots?limit=1&x=a#b`],
+    ['a bare "#"', '/api/exchanges#'],
+    ['a second "?"', `/api/backtests/${ID}?x=1/runs?limit=5`],
+    ['a second "?" in a query value', `/api/bots?search=a?b`],
   ])('refuses %s before anything is sent', async (_name, path) => {
     let err: unknown
     try { await api(path) } catch (e) { err = e }
@@ -452,6 +473,8 @@ describe('api request path check', () => {
     expect(err).toMatchObject({ status: 400, code: 'INVALID_REQUEST_PATH', retryable: false })
     expect((err as ApiError).message.startsWith('Request not sent: the API path is malformed (')).toBe(true)
     expect((err as ApiError).message).not.toContain('/api/bots')
+    expect((err as ApiError).message).not.toContain('/api/backtests')
+    if (path.length > '/api/'.length) expect((err as ApiError).message).not.toContain(path.trim())
     expect(mockFetch).not.toHaveBeenCalled()
     // Before the token is even read.
     expect(mockLoadConfig).not.toHaveBeenCalled()
@@ -476,7 +499,10 @@ describe('api request path check', () => {
     '/api/user-strategies?search=a\\b',
     '/api/bots/a..b',
     '/api/bots/.hidden',
-    '/api/exchanges#fragment',
+    // Encoded by URLSearchParams: a space ("+"), "?" and "#".
+    `/api/user-strategies?${new URLSearchParams({ search: 'a b?c#d' })}`,
+    '/api/user-strategies?search=a b',
+    '/api/user-strategies?search=a%20b%3Fc%23d',
   ])('sends %s as it is', async (path) => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ ok: 1 }) })
     await expect(api(path)).resolves.toEqual({ ok: 1 })

@@ -33,6 +33,10 @@ const STRATEGY_1 = '6a1000000000000000000001'
 const STRATEGY_2 = '6a1000000000000000000002'
 const STRATEGY_3 = '6a1000000000000000000003'
 const STRATEGY_4 = '6a1000000000000000000004'
+const JOB_1 = '6b1000000000000000000001'
+const JOB_2 = '6b1000000000000000000002'
+const JOB_3 = '6b1000000000000000000003'
+const JOB_4 = '6b1000000000000000000004'
 const JOB_5 = '6b1000000000000000000005'
 const JOB_6 = '6b1000000000000000000006'
 const BACKTEST_7 = '6b1000000000000000000007'
@@ -62,7 +66,7 @@ describe('what_if_backtest', () => {
   it('names the backtest with the real (owned) strategy name, and maps real completion metrics', async () => {
     mockApi
       .mockResolvedValueOnce({ data: { name: 'GridRunner' } }) // resolveStrategyName: owner-authoritative
-      .mockResolvedValueOnce({ id: 'job-1' }) // POST /api/backtests
+      .mockResolvedValueOnce({ id: JOB_1 }) // POST /api/backtests
       .mockResolvedValueOnce({ status: 'completed', metrics: REAL_METRICS }) // poll
 
     const handler = getToolHandler('what_if_backtest')
@@ -78,6 +82,38 @@ describe('what_if_backtest', () => {
     expect(body.status).toBe('completed')
     expect(body.metrics).toEqual(REAL_METRICS)
     expect(body.equity).toEqual({ start: 10000, end: 10000 * (1 - 0.0605) })
+    expect(mockApi.mock.calls[2][0]).toBe(`/api/backtests/${JOB_1}`)
+  })
+
+  it.each([
+    ['a ".." path', '../bots'],
+    ['an ID followed by a query', `${JOB_1}?x=1`],
+    ['an ID followed by a fragment', `${JOB_1}#x`],
+    ['an ID followed by a path', `${JOB_1}/../../bots`],
+    ['an ID followed by a space', `${JOB_1} /..`],
+    ['a value that is not an ID', 'job-1'],
+    ['a number', 42],
+  ])('refuses a job ID that is %s before polling', async (_name, jobId) => {
+    mockApi
+      .mockResolvedValueOnce({ data: { name: 'Strat' } })
+      .mockResolvedValueOnce({ id: jobId })
+      .mockResolvedValue({ status: 'completed', metrics: REAL_METRICS })
+
+    const handler = getToolHandler('what_if_backtest')
+    const promise = handler({ strategyId: STRATEGY_1, symbol: 'BTC/USDT', exchange: 'ex1', timeframe: '1h', period: '3m', initialBalance: 10000 })
+    let settled = false
+    promise.finally(() => { settled = true })
+    // Refused at once, without waiting for the first poll (3s).
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(true)
+    const result = await promise
+
+    expect(result.isError).toBe(true)
+    const { error } = await jsonOf(result)
+    expect(error.code).toBe('INVALID_ARGUMENTS')
+    expect(error.message.startsWith('Invalid identifier for jobId: expected a 24-character hexadecimal ID')).toBe(true)
+    // The name lookup and the POST; no poll.
+    expect(mockApi).toHaveBeenCalledTimes(2)
   })
 
   it('falls back to the marketplace strategy name on a 403 (not the owner)', async () => {
@@ -85,7 +121,7 @@ describe('what_if_backtest', () => {
     mockApi
       .mockRejectedValueOnce(new ApiError(403, 'HTTP_403', 'Forbidden', false))
       .mockResolvedValueOnce({ doc: { name: 'GhostRider' } })
-      .mockResolvedValueOnce({ id: 'job-2' })
+      .mockResolvedValueOnce({ id: JOB_2 })
       .mockResolvedValueOnce({ status: 'completed', metrics: {} })
 
     const handler = getToolHandler('what_if_backtest')
@@ -100,7 +136,7 @@ describe('what_if_backtest', () => {
   it('omits equity.end (does not fabricate a number) when totalReturnPercent is missing', async () => {
     mockApi
       .mockResolvedValueOnce({ data: { name: 'Strat' } })
-      .mockResolvedValueOnce({ id: 'job-3' })
+      .mockResolvedValueOnce({ id: JOB_3 })
       .mockResolvedValueOnce({ status: 'completed', metrics: {} })
 
     const handler = getToolHandler('what_if_backtest')
@@ -115,7 +151,7 @@ describe('what_if_backtest', () => {
   it('surfaces a failed backtest as an error', async () => {
     mockApi
       .mockResolvedValueOnce({ data: { name: 'Strat' } })
-      .mockResolvedValueOnce({ id: 'job-4' })
+      .mockResolvedValueOnce({ id: JOB_4 })
       .mockResolvedValueOnce({ status: 'failed', error: 'Strategy code threw an error' })
 
     const handler = getToolHandler('what_if_backtest')
