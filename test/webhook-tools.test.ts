@@ -573,6 +573,18 @@ describe('deploy_bot webhook flow edge cases', () => {
     expect(mockApi).toHaveBeenCalledTimes(3)
   })
 
+  it('a created bot whose ID is not in the expected shape is not paused through a malformed path', async () => {
+    mockApi
+      .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
+      .mockResolvedValueOnce({ doc: { id: `${NEW_BOT}/../x`, status: 'active' } })
+    const res = await handler('deploy_bot')({ ...DEPLOY, webhooks: [HOOK] })
+    const { error } = jsonOf(res)
+    expect(error.code).toBe('BOT_RUNNING_WITHOUT_WEBHOOKS')
+    expect(error.message).toContain('INVALID_ARGUMENTS')
+    // The exchange lookup and the create only: no pause, no webhook, no start.
+    expect(mockApi).toHaveBeenCalledTimes(2)
+  })
+
   it('a webhook failure is not retryable and starts with "Do NOT call deploy_bot again"', async () => {
     mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: NEW_BOT, status: 'paused' } })
       .mockRejectedValueOnce(refusal(403, 'Your current plan does not include outgoing webhooks.', 'plan_required'))

@@ -1,7 +1,8 @@
 import { api, ApiError } from './api.js'
+import { OBJECT_ID } from './path-id.js'
 
 /** An exchange account ID (a MongoDB ObjectId), as list_exchanges returns it. */
-export const OBJECT_ID = /^[a-f0-9]{24}$/i
+export { OBJECT_ID }
 
 // How many candidate accounts an EXCHANGE_AMBIGUOUS message names, and how much of each label.
 const MAX_CANDIDATES = 10
