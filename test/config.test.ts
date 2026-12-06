@@ -67,7 +67,7 @@ describe('loadConfig', () => {
 describe('saveConfig', () => {
   it('writes JSON and sets cache', async () => {
     const { configModule, fs } = await freshImport()
-    const config = { baseUrl: 'https://tradestaq.com', token: 'newtoken' }
+    const config = { baseUrl: 'https://custom.example', token: 'newtoken' }
 
     configModule.saveConfig(config)
 
@@ -80,6 +80,53 @@ describe('saveConfig', () => {
     const loaded = configModule.loadConfig()
     expect(loaded).toEqual(config)
     expect(fs.readFileSync).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a trailing "/"', 'https://staging.example/', 'https://staging.example'],
+    ['several trailing "/"', 'http://localhost:3002//', 'http://localhost:3002'],
+    ['the apex host', 'https://tradestaq.com', 'https://www.tradestaq.com'],
+    ['the apex host with a trailing "/"', 'https://tradestaq.com/', 'https://www.tradestaq.com'],
+    ['surrounding whitespace', ' https://staging.example/ \n', 'https://staging.example'],
+    ['"/ /" at the end', 'http://localhost:3002/ /', 'http://localhost:3002'],
+    ['"/\\t/" at the end', 'http://localhost:3002/\t/', 'http://localhost:3002'],
+    ['"/ / /" at the end', 'http://localhost:3002/ / /', 'http://localhost:3002'],
+  ])('writes and caches the base URL normalized (%s)', async (_name, baseUrl, expected) => {
+    const { configModule, fs } = await freshImport()
+
+    configModule.saveConfig({ baseUrl, token: 'newtoken' })
+
+    const writtenJson = (fs.writeFileSync as ReturnType<typeof vi.fn>).mock.calls[0][1]
+    expect(JSON.parse(writtenJson)).toEqual({ baseUrl: expected, token: 'newtoken' })
+    expect(configModule.loadConfig()).toEqual({ baseUrl: expected, token: 'newtoken' })
+    expect(fs.readFileSync).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['empty', ''],
+    ['only spaces', '   '],
+    ['only a tab', '\t'],
+    ['only "/"', '/'],
+    ['spaces and "/"', ' / / '],
+  ])('does not store a base URL that is %s once normalized', async (_name, baseUrl) => {
+    const { configModule, fs } = await freshImport()
+    const prev = process.env.TRADESTAQ_BASE_URL
+    delete process.env.TRADESTAQ_BASE_URL
+    try {
+      configModule.saveConfig({ baseUrl, token: 'newtoken' })
+      const writtenJson = (fs.writeFileSync as ReturnType<typeof vi.fn>).mock.calls[0][1]
+      // Written without it: loadConfig then reads the default.
+      expect(JSON.parse(writtenJson)).toEqual({ token: 'newtoken' })
+      expect(configModule.loadConfig()).toEqual({ baseUrl: 'https://www.tradestaq.com', token: 'newtoken' })
+
+      // With the environment override set, the cached copy holds it, as loadConfig would read.
+      process.env.TRADESTAQ_BASE_URL = 'https://staging.example/'
+      configModule.saveConfig({ baseUrl, token: 'newtoken' })
+      expect(configModule.loadConfig().baseUrl).toBe('https://staging.example')
+    } finally {
+      if (prev === undefined) delete process.env.TRADESTAQ_BASE_URL
+      else process.env.TRADESTAQ_BASE_URL = prev
+    }
   })
 })
 
@@ -136,6 +183,80 @@ describe('normalizeBaseUrl (apex→www)', () => {
     expect(configModule.normalizeBaseUrl('https://staging.tradestaq.com')).toBe('https://staging.tradestaq.com')
     expect(configModule.normalizeBaseUrl('https://custom.example')).toBe('https://custom.example')
     expect(configModule.normalizeBaseUrl('http://localhost:3002')).toBe('http://localhost:3002')
+  })
+
+  it('drops a trailing "/" so paths are not appended after a double slash', async () => {
+    const { configModule } = await freshImport()
+    expect(configModule.normalizeBaseUrl('https://www.tradestaq.com/')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('https://www.tradestaq.com//')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('https://tradestaq.com/')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('http://localhost:3002/')).toBe('http://localhost:3002')
+  })
+
+  it('drops surrounding whitespace', async () => {
+    const { configModule } = await freshImport()
+    expect(configModule.normalizeBaseUrl(' https://tradestaq.com/ ')).toBe('https://www.tradestaq.com')
+    expect(configModule.normalizeBaseUrl('https://staging.example/\n')).toBe('https://staging.example')
+  })
+
+  it.each([
+    ['"/ /"', 'http://localhost:3002/ /', 'http://localhost:3002'],
+    ['"/\\t/"', 'http://localhost:3002/\t/', 'http://localhost:3002'],
+    ['"/ / /"', 'http://localhost:3002/ / /', 'http://localhost:3002'],
+    ['"/\\u00a0/"', 'http://localhost:3002/\u00a0/', 'http://localhost:3002'],
+    ['" / " on the apex host', 'https://tradestaq.com / ', 'https://www.tradestaq.com'],
+    ['only spaces', '   ', ''],
+    ['only "/" and spaces', ' / / ', ''],
+  ])('drops a trailing run of whitespace and "/" (%s), and normalizing again changes nothing', async (_name, input, expected) => {
+    const { configModule } = await freshImport()
+    const once = configModule.normalizeBaseUrl(input)
+    expect(once).toBe(expected)
+    expect(configModule.normalizeBaseUrl(once)).toBe(once)
+  })
+
+  it.each([
+    ['empty', ''],
+    ['whitespace only', ' \t '],
+    ['only "/"', '/'],
+    ['not a string', null],
+  ])('loadConfig uses the default when the config file\'s baseUrl is %s', async (_name, baseUrl) => {
+    const { configModule, fs } = await freshImport()
+    ;(fs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(JSON.stringify({ baseUrl }))
+    const prev = process.env.TRADESTAQ_BASE_URL
+    delete process.env.TRADESTAQ_BASE_URL
+    try {
+      expect(configModule.loadConfig().baseUrl).toBe('https://www.tradestaq.com')
+    } finally {
+      if (prev !== undefined) process.env.TRADESTAQ_BASE_URL = prev
+    }
+  })
+
+  it('loadConfig ignores a whitespace-only env override', async () => {
+    const { configModule, fs } = await freshImport()
+    ;(fs.readFileSync as ReturnType<typeof vi.fn>).mockReturnValue(JSON.stringify({ baseUrl: 'https://custom.example/' }))
+    const prev = process.env.TRADESTAQ_BASE_URL
+    process.env.TRADESTAQ_BASE_URL = '  '
+    try {
+      expect(configModule.loadConfig().baseUrl).toBe('https://custom.example')
+    } finally {
+      if (prev === undefined) delete process.env.TRADESTAQ_BASE_URL
+      else process.env.TRADESTAQ_BASE_URL = prev
+    }
+  })
+
+  it('loadConfig drops a trailing "/" from the env override', async () => {
+    const { configModule, fs } = await freshImport()
+    ;(fs.readFileSync as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      throw new Error('ENOENT')
+    })
+    const prev = process.env.TRADESTAQ_BASE_URL
+    process.env.TRADESTAQ_BASE_URL = 'https://staging.example/'
+    try {
+      expect(configModule.loadConfig().baseUrl).toBe('https://staging.example')
+    } finally {
+      if (prev === undefined) delete process.env.TRADESTAQ_BASE_URL
+      else process.env.TRADESTAQ_BASE_URL = prev
+    }
   })
 
   it('loadConfig normalizes an apex baseUrl from the config file', async () => {

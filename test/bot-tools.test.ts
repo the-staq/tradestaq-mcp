@@ -327,7 +327,7 @@ describe('deploy_bot', () => {
   it('sends the real POST /api/bots body shape: triggerType, strategy, exchange as array, nested positionSizing', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }) // GET /api/exchanges
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-1' } }) // POST /api/bots
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a00' } }) // POST /api/bots
 
     const handler = getToolHandler('deploy_bot')
     const result = await handler({
@@ -349,13 +349,13 @@ describe('deploy_bot', () => {
       },
     })
     expect(await textOf(result)).toContain('PAPER (simulated) mode on Bybit Futures Paper')
-    expect(await textOf(result)).toContain('ID: new-bot-1')
+    expect(await textOf(result)).toContain('ID: 6b0800000000000000000a00')
   })
 
   it('omits name and timeframe when not given, so the server names the bot and uses the strategy\'s own timeframe', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-2' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a01' } })
 
     const handler = getToolHandler('deploy_bot')
     await handler({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', live: false, positionSizePercent: 10, leverage: 1 })
@@ -369,7 +369,7 @@ describe('deploy_bot', () => {
   it('with a preset: a PAUSED create carrying applyPreset, then a start (which runs the start checks)', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-p', status: 'paused' }, appliedPreset: { id: 'pr1', name: 'Smart Accumulator — Smart DCA', slug: 'smart-accumulator-smart-dca', strategy: '6a0000000000000000000001' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a06', status: 'paused' }, appliedPreset: { id: 'pr1', name: 'Smart Accumulator — Smart DCA', slug: 'smart-accumulator-smart-dca', strategy: '6a0000000000000000000001' } })
       .mockResolvedValueOnce({ success: true, status: 'active', warnings: ['Bybit supplies 200 of the 499 candles this version wants'] })
 
     const result = await getToolHandler('deploy_bot')({
@@ -382,18 +382,34 @@ describe('deploy_bot', () => {
     expect(body).toMatchObject({ strategy: '6a0000000000000000000001', status: 'paused', applyPreset: 'smart-accumulator-smart-dca', spinConfig: { executionMode: 'on_bar_close' } })
     // With a preset a null reaches the server: it removes the preset's value (as update_bot).
     expect(body.parameterOverrides).toEqual({ BUY_AMOUNT: 50, GONE: null })
-    expect(mockApi.mock.calls[2]).toEqual(['/api/bots/new-bot-p/status', { method: 'PATCH', retry: false, body: { status: 'active' } }])
+    expect(mockApi.mock.calls[2]).toEqual(['/api/bots/6b0800000000000000000a06/status', { method: 'PATCH', retry: false, body: { status: 'active' } }])
     const text = await textOf(result)
     expect(text).toContain('Preset: Smart Accumulator — Smart DCA')
     expect(text).toContain('Status: running')
     expect(text).toContain('Warning: Bybit supplies 200 of the 499 candles')
   })
 
+  it('with a preset, a created bot whose ID is not in the expected shape is not started through a malformed path', async () => {
+    mockApi
+      .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
+      .mockResolvedValueOnce({ doc: { id: 'odd/../id', status: 'paused' }, appliedPreset: { id: 'pr1', name: 'Smart DCA', slug: 'smart-dca', strategy: '6a0000000000000000000001' } })
+
+    const result = await getToolHandler('deploy_bot')({
+      strategyId: '6a0000000000000000000001', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', live: false, positionSizePercent: 10, leverage: 1, presetId: 'smart-dca',
+    })
+
+    // The exchange lookup and the create only: the start is never sent.
+    expect(mockApi).toHaveBeenCalledTimes(2)
+    const text = await textOf(result)
+    expect(text).toContain('NOT started')
+    expect(text).toContain('INVALID_ARGUMENTS')
+  })
+
   it('a strategy slug is resolved to its ID before the create (the server compares the preset with an ID)', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
       .mockResolvedValueOnce({ doc: { id: '6a0000000000000000000002', name: 'Trade Wind' } })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-g', status: 'paused' }, appliedPreset: { id: 'p', name: 'Long/Short' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a05', status: 'paused' }, appliedPreset: { id: 'p', name: 'Long/Short' } })
       .mockResolvedValueOnce({ success: true, status: 'active' })
     await getToolHandler('deploy_bot')({ strategyId: 'trade-wind', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', live: false, positionSizePercent: 10, leverage: 1, presetId: 'trade-wind-long-short' })
     expect(mockApi.mock.calls[1][0]).toBe('/api/tradedroid/strategies/trade-wind')
@@ -403,12 +419,12 @@ describe('deploy_bot', () => {
   it('with a preset, a refused start (same coin): the bot stays paused, the reason and code are shown, not an error', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [LIVE_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-c', status: 'paused' }, appliedPreset: { id: 'p', name: 'P' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a04', status: 'paused' }, appliedPreset: { id: 'p', name: 'P' } })
       .mockRejectedValueOnce(new ApiError(409, 'SAME_COIN_BOT_RUNNING', 'Bot "Old" already runs BTC/USDT on this account.', false))
     const result = await getToolHandler('deploy_bot')({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-live-1', symbol: 'BTC/USDT', live: true, positionSizePercent: 10, leverage: 1, presetId: 'p' })
     expect(result.isError).toBeFalsy()
     const text = await textOf(result)
-    expect(text).toContain('ID: new-bot-c')
+    expect(text).toContain('ID: 6b0800000000000000000a04')
     expect(text).toContain('Status: paused, NOT started. The start was refused (SAME_COIN_BOT_RUNNING): Bot "Old" already runs BTC/USDT')
     expect(text).toContain('trades REAL money once started')
     expect(text).not.toContain('This bot is trading with REAL money')
@@ -417,7 +433,7 @@ describe('deploy_bot', () => {
   it('with a preset, a start with no answer: says it may or may not be running (never "running" or "paused")', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-t', status: 'paused' }, appliedPreset: { id: 'p', name: 'P' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a09', status: 'paused' }, appliedPreset: { id: 'p', name: 'P' } })
       .mockRejectedValueOnce(new ApiError(408, 'TIMEOUT', 'Request timed out', false))
     const text = await textOf(await getToolHandler('deploy_bot')({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', live: false, positionSizePercent: 10, leverage: 1, presetId: 'p' }))
     expect(text).toContain('Status: unknown, NOT started. The start request got no answer (the request timed out), so it may or may not be running')
@@ -447,20 +463,20 @@ describe('deploy_bot', () => {
   it('an older server that ignores applyPreset: the bot was created paused and never started; nothing else is sent', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [LIVE_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-u', status: 'paused' } }) // no appliedPreset
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a0a', status: 'paused' } }) // no appliedPreset
     const result = await getToolHandler('deploy_bot')({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-live-1', symbol: 'BTC/USDT', live: true, positionSizePercent: 10, leverage: 1, presetId: 'p' })
     expect(mockApi.mock.calls[1][1].body.status).toBe('paused')
     expect(mockApi).toHaveBeenCalledTimes(2)
     const { error } = JSON.parse(result.content[0].text)
     expect(error.code).toBe('PRESET_UNSUPPORTED')
-    expect(error.message).toContain('new-bot-u PAUSED')
+    expect(error.message).toContain('6b0800000000000000000a0a PAUSED')
     expect(error.message).toContain('It has never run')
   })
 
   it('presetId + start:false on a LIVE account: created paused in the one create, never started, says so', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [LIVE_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-v', status: 'paused' }, appliedPreset: { id: 'p', name: 'P' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a0b', status: 'paused' }, appliedPreset: { id: 'p', name: 'P' } })
     const result = await getToolHandler('deploy_bot')({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-live-1', symbol: 'BTC/USDT', live: true, positionSizePercent: 10, leverage: 1, presetId: 'p', start: false })
     expect(mockApi.mock.calls[1][1].body.status).toBe('paused')
     expect(mockApi).toHaveBeenCalledTimes(2)
@@ -471,7 +487,7 @@ describe('deploy_bot', () => {
   })
 
   it('without a preset: parameterOverrides (nulls dropped) and executionMode go in the create; server warnings are shown', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot-s', status: 'active' }, warnings: ['1 open position on BTC/USDT: the new bot will manage it'] })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a08', status: 'active' }, warnings: ['1 open position on BTC/USDT: the new bot will manage it'] })
     const result = await getToolHandler('deploy_bot')({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', live: false, positionSizePercent: 10, leverage: 1, parameterOverrides: { FREQUENCY: 'daily', GONE: null }, executionMode: 'continuous' })
     const body = mockApi.mock.calls[1][1].body
     expect(body.parameterOverrides).toEqual({ FREQUENCY: 'daily' })
@@ -483,7 +499,7 @@ describe('deploy_bot', () => {
   })
 
   it('start:false without a preset creates the bot paused and stops there', async () => {
-    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: 'new-bot-r', status: 'paused' } })
+    mockApi.mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] }).mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a07', status: 'paused' } })
     const result = await getToolHandler('deploy_bot')({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', live: false, positionSizePercent: 10, leverage: 1, start: false })
     expect(mockApi.mock.calls[1][1].body.status).toBe('paused')
     expect(mockApi).toHaveBeenCalledTimes(2)
@@ -493,7 +509,7 @@ describe('deploy_bot', () => {
   it('passes timeframe through when given', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-3' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a02' } })
 
     const handler = getToolHandler('deploy_bot')
     await handler({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', timeframe: '4h', live: false, positionSizePercent: 10, leverage: 1 })
@@ -505,7 +521,7 @@ describe('deploy_bot', () => {
   it('sends the create POST once (retry: false); the exchange lookup keeps the default retries', async () => {
     mockApi
       .mockResolvedValueOnce({ docs: [PAPER_EXCHANGE] })
-      .mockResolvedValueOnce({ doc: { id: 'new-bot-4' } })
+      .mockResolvedValueOnce({ doc: { id: '6b0800000000000000000a03' } })
     await getToolHandler('deploy_bot')({ strategyId: '6a0000000000000000000001', exchangeId: 'ex-paper-1', symbol: 'BTC/USDT', live: false, positionSizePercent: 10, leverage: 1 })
     expect(mockApi.mock.calls[0]).toEqual(['/api/exchanges'])
     expect(mockApi.mock.calls[1][1]).toMatchObject({ method: 'POST', retry: false })

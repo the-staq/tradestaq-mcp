@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { api, ApiError } from '../api.js'
 import { closedTrades } from '../closed-trades.js'
 import { endSentence, errorResult, jsonResult, noAnswerReason, withErrorHandling } from '../helpers.js'
-import { isPathId, pathId, pathIdSchema } from '../path-id.js'
+import { isPathId, OBJECT_ID, pathId, pathIdSchema } from '../path-id.js'
 import { addWebhooksToBot, assertWebhooksValid, botPaperStatus, readBotPaperStatus, webhookFailureResult, webhookInputSchema, webhooksNotAddedError, webhookSummaryLines, webhookSummaryView, type WebhookOutcome } from './webhooks.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
@@ -193,7 +193,6 @@ function sectionError(err: unknown) {
 
 // --- update_bot helpers --------------------------------------------------------
 
-const OBJECT_ID_RE = /^[0-9a-f]{24}$/i
 const VERSION_CHANNELS = ['stable', 'beta', 'latest', 'custom'] as const
 const EXECUTION_MODES = ['on_bar_close', 'continuous'] as const
 // Strategy parameter names as strategies declare them (e.g. ENABLE_SHORTS, rsiPeriod).
@@ -218,7 +217,7 @@ function idOf(v: unknown): string {
 /** A strategy ID as given, or a slug resolved through the strategy route (it takes either). */
 async function resolveStrategyRef(ref: string): Promise<{ id: string, name?: string }> {
   const value = ref.trim()
-  if (OBJECT_ID_RE.test(value)) return { id: value }
+  if (OBJECT_ID.test(value)) return { id: value }
   const notFound = () => new ApiError(404, 'STRATEGY_NOT_FOUND', `No strategy "${value}" that you can deploy. Use list_strategies for IDs, or pass the strategy's exact slug.`, false)
   let raw: any
   try {
@@ -229,7 +228,7 @@ async function resolveStrategyRef(ref: string): Promise<{ id: string, name?: str
   }
   const doc = raw?.doc || raw
   const id = idOf(doc)
-  if (!OBJECT_ID_RE.test(id)) throw notFound()
+  if (!OBJECT_ID.test(id)) throw notFound()
   const name = capText(doc?.name, 80)
   return { id, ...(name ? { name } : {}) }
 }
@@ -553,7 +552,7 @@ export function registerBotTools(server: McpServer) {
         throw err
       }
       const bot = data.doc || data
-      // The server's own ID for the bot it just created (used as is in the paths below).
+      // The server's own ID for the bot it just created. The paths below check its shape too.
       const botId = String(bot.id || bot._id)
 
       // What the server stored, not what was asked for.
@@ -580,7 +579,7 @@ export function registerBotTools(server: McpServer) {
         // with no webhook yet: pause it first, or say plainly that it is running.
         if (status === 'active' || status === 'debug_active') {
           try {
-            const paused = await api<any>(`/api/bots/${botId}/status`, { method: 'PATCH', retry: false, body: { status: 'paused' } })
+            const paused = await api<any>(`/api/bots/${pathId(botId, 'id', 'botId')}/status`, { method: 'PATCH', retry: false, body: { status: 'paused' } })
             status = typeof paused?.status === 'string' ? paused.status : 'paused'
           } catch (err) {
             const lost = noAnswerReason(err)
@@ -616,7 +615,7 @@ export function registerBotTools(server: McpServer) {
           // Sent once (retry: false): a resend while a slow first start still runs is refused by
           // the server's compare-and-set (409) and would read as "not started" for a bot that is
           // running. No answer is reported as unknown below.
-          const started = await api<any>(`/api/bots/${botId}/status`, { method: 'PATCH', retry: false, body: { status: 'active' } })
+          const started = await api<any>(`/api/bots/${pathId(botId, 'id', 'botId')}/status`, { method: 'PATCH', retry: false, body: { status: 'active' } })
           if (typeof started?.status === 'string') status = started.status
           startWarnings = serverWarnings(started)
         } catch (err) {

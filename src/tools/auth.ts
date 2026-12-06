@@ -2,8 +2,8 @@ import { z } from 'zod'
 import http from 'node:http'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { loadConfig, saveConfig, clearToken } from '../config.js'
-import { api, ApiError, hasUsableToken } from '../api.js'
+import { loadConfig, saveConfig, clearToken, normalizeBaseUrl } from '../config.js'
+import { api, ApiError, hasUsableToken, isRedirect, redirectError } from '../api.js'
 import { getRequestStore } from '../request-context.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
@@ -70,11 +70,17 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
       if (transport === 'http') return hostedGuard()
       const config = loadConfig()
       try {
-        const res = await fetch(`${config.baseUrl}/api/users/login`, {
+        const loginUrl = `${config.baseUrl}/api/users/login`
+        const res = await fetch(loginUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password }),
+          // A redirect is refused, never followed (see redirectError).
+          redirect: 'manual',
         })
+        if (isRedirect(res)) {
+          return { isError: true, content: [{ type: 'text' as const, text: `Login failed: ${redirectError(res, loginUrl).message}` }] }
+        }
         const { data, parseOk, raw } = await readOAuthJson(res)
         if (!res.ok || !data.token) {
           const msg = parseOk
@@ -179,11 +185,20 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
               client_id: clientId!,
               code_verifier: codeVerifier,
             })
-            const tokenRes = await fetch(`${config.baseUrl}/api/oauth/token`, {
+            const tokenUrl = `${config.baseUrl}/api/oauth/token`
+            const tokenRes = await fetch(tokenUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
               body: body.toString(),
+              redirect: 'manual',
             })
+            if (isRedirect(tokenRes)) {
+              res.writeHead(400, { 'Content-Type': 'text/html' })
+              res.end('<html><body><h2>Token exchange failed</h2><p>Please try again.</p></body></html>')
+              srv.close()
+              resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth failed: ${redirectError(tokenRes, tokenUrl).message}` }] })
+              return
+            }
             const { data: tokenData, parseOk: tokParseOk, raw: tokRaw } = await readOAuthJson(tokenRes)
 
             const token = tokenData.access_token
@@ -248,7 +263,8 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
             if (cachedClientId) {
               clientId = cachedClientId
             } else {
-              const regRes = await fetch(`${config.baseUrl}/api/oauth/register`, {
+              const registerUrl = `${config.baseUrl}/api/oauth/register`
+              const regRes = await fetch(registerUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -259,7 +275,13 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
                   token_endpoint_auth_method: 'none',
                   scope,
                 }),
+                redirect: 'manual',
               })
+              if (isRedirect(regRes)) {
+                srv.close()
+                resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth failed: OAuth client registration: ${redirectError(regRes, registerUrl).message}` }] })
+                return
+              }
               const { data: regData, parseOk: regParseOk, raw: regRaw } = await readOAuthJson(regRes)
               if (!regRes.ok || !regData.client_id) {
                 const detail = regParseOk
@@ -411,13 +433,17 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
   }, { title: 'Set Token', readOnlyHint: false, destructiveHint: false, idempotentHint: true }, async ({ token, baseUrl }) => {
     if (transport === 'http') return hostedGuard()
     const config = loadConfig()
+    // A baseUrl that is empty once normalized (e.g. only spaces) counts as none given: the
+    // current base URL is kept.
+    const newBaseUrl = baseUrl === undefined ? '' : normalizeBaseUrl(baseUrl)
     saveConfig({
       ...config,
       token,
       tokenExpiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-      ...(baseUrl ? { baseUrl } : {}),
+      ...(newBaseUrl ? { baseUrl: newBaseUrl } : {}),
     })
-    return { content: [{ type: 'text' as const, text: 'Token saved. You can now use all TradeStaq tools.' }] }
+    const kept = baseUrl !== undefined && !newBaseUrl ? ' The baseUrl given was empty, so the API base URL was left unchanged.' : ''
+    return { content: [{ type: 'text' as const, text: `Token saved. You can now use all TradeStaq tools.${kept}` }] }
   })
 
   server.tool(

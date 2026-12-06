@@ -40,27 +40,39 @@ export function configFilePath(): string {
 // www-forcing in the site's .well-known/oauth-* routes; a stray apex value from
 // ANY source (stale config file, env override, user input) can no longer strip
 // auth. Non-apex hosts (staging, self-hosted, custom) are left untouched.
+// Leading whitespace and any trailing run of whitespace and "/" are dropped too (so the result
+// is the same when normalized again): paths are appended as "/api/...", and "//api/..." gets a
+// redirect, which requests do not follow. The result can be empty (e.g. only spaces); callers
+// treat an empty base URL as none given (see baseUrlFrom).
 export function normalizeBaseUrl(url: string): string {
-  return url.replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com')
+  return url.trim().replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com').replace(/[\s/]+$/u, '')
+}
+
+const DEFAULT_BASE_URL = 'https://www.tradestaq.com'
+
+/** The first of `candidates` that is a non-empty base URL once normalized, else the default. */
+function baseUrlFrom(...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    const url = typeof candidate === 'string' ? normalizeBaseUrl(candidate) : ''
+    if (url) return url
+  }
+  return DEFAULT_BASE_URL
 }
 
 function readConfig(): McpConfig {
-  const defaults: McpConfig = { baseUrl: 'https://www.tradestaq.com' }
-
   // Environment variables override file config (useful for CI, Claude Code, etc.)
   const envToken = process.env.TRADESTAQ_TOKEN
-  const envBaseUrl = process.env.TRADESTAQ_BASE_URL
 
   let config: McpConfig
   try {
     const raw = fs.readFileSync(CONFIG_FILE, 'utf-8')
-    config = { ...defaults, ...JSON.parse(raw) }
+    config = { baseUrl: DEFAULT_BASE_URL, ...JSON.parse(raw) }
   } catch {
-    config = { ...defaults }
+    config = { baseUrl: DEFAULT_BASE_URL }
   }
   if (envToken) config.token = envToken
-  if (envBaseUrl) config.baseUrl = envBaseUrl
-  config.baseUrl = normalizeBaseUrl(config.baseUrl)
+  // Never empty: an empty or whitespace-only value counts as none given.
+  config.baseUrl = baseUrlFrom(process.env.TRADESTAQ_BASE_URL, config.baseUrl)
   return config
 }
 
@@ -86,18 +98,25 @@ export function reloadConfig(): McpConfig {
  * Write the config atomically: a temp file in the same directory, renamed over the old one.
  * A reader in another process sees the old file or the new one, never a half-written one
  * (which reads as "no config": no tokens, no OAuth client). The file is always 0600.
+ * The base URL is normalized here (normalizeBaseUrl), whichever writer passed it (set_token takes
+ * one from the agent). One that is empty once normalized is not stored: the file is written
+ * without it, and the cached copy holds what loadConfig would then read (the environment
+ * override or the default).
  */
 export function saveConfig(config: McpConfig): void {
+  const { baseUrl: given, ...rest } = config
+  const baseUrl = typeof given === 'string' ? normalizeBaseUrl(given) : ''
+  const toSave = baseUrl ? { ...rest, baseUrl } : rest
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
   const tmp = `${CONFIG_FILE}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
   try {
-    fs.writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600, flag: 'wx', flush: true })
+    fs.writeFileSync(tmp, JSON.stringify(toSave, null, 2), { mode: 0o600, flag: 'wx', flush: true })
     fs.renameSync(tmp, CONFIG_FILE)
   } catch (err) {
     fs.rmSync(tmp, { force: true })
     throw err
   }
-  _cache = config
+  _cache = { ...rest, baseUrl: baseUrl || baseUrlFrom(process.env.TRADESTAQ_BASE_URL) }
 }
 
 export function clearToken(): void {

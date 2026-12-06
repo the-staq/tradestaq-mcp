@@ -3,19 +3,24 @@ import { ApiError } from './api.js'
 
 // Identifiers placed in API paths. A value given to a tool reaches a /api/... path only
 // through pathId(): it must match one strict shape first (letters, digits, "-" and "_" at
-// most), and is then encoded as one path segment.
+// most), and is then encoded as one path segment. api() checks every path again before
+// sending it (see unsafePathReason in api.ts).
 
-/** A record ID (a MongoDB ObjectId): 24 hexadecimal characters, either case. */
-const ID = /^[a-fA-F0-9]{24}$/
-/** A record ID or a slug, e.g. a strategy's "trade-wind": letters, digits, "-" and "_", 1 to 100 characters. */
-const ID_OR_SLUG = /^[A-Za-z0-9_-]{1,100}$/
+/** A record ID (a MongoDB ObjectId): 24 hexadecimal characters, either case. The one ObjectId pattern of this package. */
+export const OBJECT_ID = /^[a-fA-F0-9]{24}$/
+/**
+ * A record ID or a slug, e.g. a strategy's "trade-wind": letters, digits, "-" and "_", 1 to 200
+ * characters. A community strategy's slug is its name (up to 100 characters) plus a timestamp, and
+ * a copy adds "-copy-" and another timestamp, so slugs can be well over 100 characters.
+ */
+const ID_OR_SLUG = /^[A-Za-z0-9_-]{1,200}$/
 
 export type PathIdKind = 'id' | 'idOrSlug'
 
-const PATTERN: Record<PathIdKind, RegExp> = { id: ID, idOrSlug: ID_OR_SLUG }
+const PATTERN: Record<PathIdKind, RegExp> = { id: OBJECT_ID, idOrSlug: ID_OR_SLUG }
 const EXPECTED: Record<PathIdKind, string> = {
   id: 'a 24-character hexadecimal ID',
-  idOrSlug: 'an ID or a slug (letters, digits, "-" and "_", up to 100 characters)',
+  idOrSlug: 'an ID or a slug (letters, digits, "-" and "_", up to 200 characters)',
 }
 
 export const INVALID_IDENTIFIER = 'Invalid identifier'
@@ -47,7 +52,12 @@ export function pathId(value: unknown, kind: PathIdKind = 'id', field = 'id'): s
   return encodeURIComponent(v)
 }
 
-/** The input schema of a tool argument that goes into a path: trimmed, and refused unless it has the shape of `kind`. */
+/**
+ * The input schema of a tool argument that goes into a path: trimmed, and refused unless it has
+ * the shape of `kind`. The MCP SDK checks it before the tool runs, and the client sees only this
+ * message and the argument's name ("Invalid identifier: expected a 24-character hexadecimal ID at
+ * botId"), so the message states the expected shape. It never repeats the value.
+ */
 export function pathIdSchema(kind: PathIdKind = 'id') {
-  return z.string().trim().regex(PATTERN[kind], INVALID_IDENTIFIER)
+  return z.string().trim().regex(PATTERN[kind], `${INVALID_IDENTIFIER}: expected ${EXPECTED[kind]}`)
 }
