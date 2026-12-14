@@ -172,7 +172,7 @@ export const TEMPLATE_VARIABLES = [
   'action', 'side', 'symbol', 'base', 'quote', 'instrument_id', 'price', 'size',
   'notional_usd', 'stop', 'take_profit', 'pnl', 'reason', 'bot_name', 'strategy',
   'bot_id', 'event_id', 'timestamp', 'timestamp_ms', 'is_paper', 'source', 'price_known',
-  'action_upper', 'ticker', 'timenow',
+  'action_upper', 'ticker', 'timenow', 'currency', 'notional',
 ] as const
 
 export const MAX_RENDERED_BODY_BYTES = 16 * 1024
@@ -195,7 +195,7 @@ function sampleValues(): Record<string, Scalar> {
     take_profit: 70000, pnl: null, reason: 'signal', bot_name: 'StormRider BTC', strategy: 'StormRider',
     bot_id: '665f1b7a9b1d4a0012ab1234', event_id: 'open:665f1c2e9b1d4a0012ab34cd',
     timestamp, timestamp_ms: at.getTime(), is_paper: false, source: 'strategy', price_known: true,
-    action_upper: 'ENTER_LONG', ticker: 'BTCUSDT.P', timenow: timestamp,
+    action_upper: 'ENTER_LONG', ticker: 'BTCUSDT.P', timenow: timestamp, currency: 'USDT', notional: 672.51,
   }
 }
 

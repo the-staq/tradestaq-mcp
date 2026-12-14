@@ -21,6 +21,8 @@
 // unmatched lots (before 2026-02-16) are not: their exit records exist but were written without
 // closedAt, so they are counted through those exits.
 
+import { moneyCurrencyOf, quoteCurrencyOf } from './money-currency.js'
+
 const LOT_SIDES = new Set(['long', 'short', 'buy', 'sell'])
 const CLOSED_WITHOUT_EXIT = new Set(['exchange_already_flat', 'strategy_spin_sync'])
 // Lots a close books are stamped within ~100 ms of its exit record; 5 s leaves room for a
@@ -35,6 +37,10 @@ export interface ClosedTrade {
   exitPrice?: number
   size?: number
   pnl?: number
+  /** The currency pnl is in: the market's own (settle of a contract, quote of a spot pair). Left out when the symbol does not say. Never add trades of different currencies. */
+  currency?: string
+  /** The currency of entryPrice and exitPrice, only when it differs from `currency` (an inverse contract: pnl in the coin, prices in USD). */
+  priceCurrency?: string
   /** pnl / (entryPrice x size) x 100: the return on position size, not on leveraged margin. */
   returnOnPositionPct?: number
   leverage?: number
@@ -113,6 +119,9 @@ function buildTrade(rec: any, o: { direction?: 'long' | 'short', openedMs: numbe
     ? Math.round((pnl / (entryPrice * size)) * 10000) / 100
     : undefined
   const opened = o.openedMs
+  // The server's own `currency` when a row carries one, else the symbol's (the same rule the server uses).
+  const currency = (typeof rec.currency === 'string' && rec.currency.trim().toUpperCase()) || moneyCurrencyOf(rec.symbol) || undefined
+  const quote = quoteCurrencyOf(rec.symbol)
 
   const trade: ClosedTrade = {
     id: idOf(rec.id ?? rec._id) ?? '',
@@ -122,6 +131,8 @@ function buildTrade(rec: any, o: { direction?: 'long' | 'short', openedMs: numbe
     exitPrice: num(rec.exitPrice) ?? (o.noExitRecord ? undefined : num(rec.price)),
     size,
     pnl,
+    currency,
+    priceCurrency: quote && quote !== currency ? quote : undefined,
     returnOnPositionPct,
     leverage: num(rec.leverage),
     exchangeId: idOf(rec.exchange),

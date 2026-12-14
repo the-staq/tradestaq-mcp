@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { api, ApiError } from '../api.js'
 import { closedTrades } from '../closed-trades.js'
 import { endSentence, errorResult, jsonResult, noAnswerReason, withErrorHandling } from '../helpers.js'
+import { moneyCurrencyOf } from '../money-currency.js'
 import { isPathId, OBJECT_ID, pathId, pathIdSchema } from '../path-id.js'
 import { addWebhooksToBot, assertWebhooksValid, botPaperStatus, readBotPaperStatus, webhookFailureResult, webhookInputSchema, webhooksNotAddedError, webhookSummaryLines, webhookSummaryView, type WebhookOutcome } from './webhooks.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -324,37 +325,51 @@ function serverWarnings(res: any): string[] {
   return out
 }
 
+/**
+ * The currency a bot's money figures (pnl, a fixed position size) are in: the server's `currency` when the row has one, else its
+ * market's money currency from the symbol. '' when it does not say (a basket or dynamic bot trades several markets).
+ */
+function botCurrency(b: any): string {
+  const sent = typeof b?.currency === 'string' ? b.currency.trim().toUpperCase() : ''
+  return sent || moneyCurrencyOf(b?.symbol)
+}
+
 /** One /api/bots row as list_bots and the tradestaq://bots resource return it. */
 export function botSummary(b: any) {
   const ex = primaryExchangeOf(b)
+  const currency = botCurrency(b)
   return {
     id: b.id || b._id, name: b.name, status: b.status,
     strategy: strategyNameOf(b), symbol: b.symbol,
     exchange: ex?.accountLabel || ex?.name,
     isPaper: ex ? !!ex.isPaper : undefined,
     pnl: b.stats?.totalPnl,
+    ...(currency ? { currency } : {}),
   }
 }
 
 export function registerBotTools(server: McpServer) {
 
-  server.tool('list_bots', 'List all your trading bots with status and performance.', {}, withErrorHandling(async () => {
+  server.tool('list_bots', 'List all your trading bots with status and performance. A bot\'s `pnl` (and a fixed position size) is in its `currency`: the market\'s own (USDT, EUR, BTC...). Never add pnl across bots of different currencies; a bot with no `currency` trades several markets.', {}, withErrorHandling(async () => {
     const data = await api<any>('/api/bots')
     const bots = data.docs || data.bots || []
     if (!bots.length) return { content: [{ type: 'text' as const, text: 'No trading bots. Use deploy_bot to create one.' }] }
     return jsonResult(bots.map(botSummary))
   }))
 
-  server.tool('get_bot_status', 'Get detailed status, configuration, and live performance for a specific trading bot by ID. Returns its run status, the strategy/symbol/exchange it trades, whether it is paper or live, P&L, win rate, total trades, risk config (leverage, stop-loss, take-profit, position size) and, for a strategy bot, strategyConfig (version channel and the version it runs, preset, timeframe, execution mode, interval, parameter overrides: what update_bot can change). Use it to check how a deployed bot is doing. stopAfterClose.enabled = true means the bot will pause itself once its current position closes (set with update_bot); completedAt is when it last did. Read-only — to stop a bot use stop_bot or update_bot stopAfterClose. Get bot IDs from list_bots.', {
+  server.tool('get_bot_status', 'Get detailed status, configuration, and live performance for a specific trading bot by ID. Returns its run status, the strategy/symbol/exchange it trades, whether it is paper or live, P&L, win rate, total trades, risk config (leverage, stop-loss, take-profit, position size) and, for a strategy bot, strategyConfig (version channel and the version it runs, preset, timeframe, execution mode, interval, parameter overrides: what update_bot can change). Money figures are in `currency` (the market\'s own: USDT, EUR, BTC...): performance.pnl, and config.positionSize when positionSizeType is fixed. Use it to check how a deployed bot is doing. stopAfterClose.enabled = true means the bot will pause itself once its current position closes (set with update_bot); completedAt is when it last did. Read-only — to stop a bot use stop_bot or update_bot stopAfterClose. Get bot IDs from list_bots.', {
     id: pathIdSchema().describe('The bot ID to inspect, obtained from list_bots.'),
   }, { title: 'Get Bot Status', readOnlyHint: true }, withErrorHandling(async ({ id }) => {
     const raw = await api<any>(`/api/bots/${pathId(id)}`)
     const data = raw.doc || raw
     const ex = primaryExchangeOf(data)
     const stats = data.stats || {}
+    const currency = botCurrency(data)
     return jsonResult({
       id: data.id || data._id, name: data.name, status: data.status,
       strategy: strategyNameOf(data), symbol: data.symbol,
+      // The unit of performance.pnl and of a fixed config.positionSize (omitted when the symbol does not say).
+      ...(currency ? { currency } : {}),
       exchange: ex?.accountLabel || ex?.name,
       isPaper: ex ? !!ex.isPaper : undefined,
       createdAt: data.createdAt,
