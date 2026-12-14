@@ -8,7 +8,7 @@ export function registerCopyTradingTools(server: McpServer) {
 
   server.tool(
     'list_top_traders',
-    'Browse the leaderboard of top-performing traders you can copy.',
+    'Browse the leaderboard of top-performing traders you can copy. Each trader\'s `pnl` is in its `pnlCurrency` (the market\'s own currency: USDT, EUR, BTC...; null when not known), and traders can be in different currencies: never add or compare pnl across different pnlCurrency values. Sorting by pnl ranks within one currency (the server orders the currency with the most traders, the US-dollar currencies counted together); roi and winRate are percentages, free of currency.',
     {
       period: z.enum(['7d', '30d', '90d']).default('30d').describe('Leaderboard time period'),
       sortBy: z.enum(['roi', 'pnl', 'winRate']).default('roi').describe('Sort criteria'),
@@ -32,6 +32,7 @@ export function registerCopyTradingTools(server: McpServer) {
           name: t.owner?.traderAlias,
           roi: periodData?.roi ?? t.performance?.roi,
           pnl: periodData?.pnl ?? t.performance?.pnl,
+          pnlCurrency: typeof t.currency === 'string' && t.currency ? t.currency : null,
           winRate: periodData?.winRate ?? t.performance?.winRate,
           totalTrades: periodData?.trades ?? t.performance?.totalTrades,
           followers: t.followerCount,

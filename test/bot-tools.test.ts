@@ -56,7 +56,7 @@ describe('list_bots', () => {
     expect(await jsonOf(result)).toEqual([{
       id: BOT_ID, name: 'GridRunner BTC', status: 'active',
       strategy: 'GridRunner', symbol: 'BTC/USDC:USDC',
-      exchange: 'Olumide-dydxMain', isPaper: false, pnl: 12.5,
+      exchange: 'Olumide-dydxMain', isPaper: false, pnl: 12.5, currency: 'USDC',
     }])
   })
 
@@ -87,7 +87,7 @@ describe('get_bot_status', () => {
 
     expect(await jsonOf(result)).toEqual({
       id: BOT_ID, name: 'GridRunner BTC', status: 'active',
-      strategy: 'GridRunner', symbol: 'BTC/USDC:USDC', exchange: 'Olumide-dydxMain', isPaper: false,
+      strategy: 'GridRunner', symbol: 'BTC/USDC:USDC', currency: 'USDC', exchange: 'Olumide-dydxMain', isPaper: false,
       createdAt: '2026-01-01',
       performance: { pnl: 12.5, winRate: 70, totalTrades: 10, thirtyDayReturn: 4.2 },
       config: { leverage: 3, stopLoss: 5, takeProfit: 10 },

@@ -40,7 +40,8 @@ const TEMPLATE_HELP =
   'pnl and reason are set on closes only; timestamp is ISO 8601, timestamp_ms is milliseconds; is_paper is true or false; source is strategy, signal, manual, reconcile, bot_deleted or other. ' +
   'price_known tells the receiver whether price is a real fill price. ' +
   'action_upper is action in capitals (ENTER_LONG, EXIT_LONG, ENTER_SHORT, EXIT_SHORT); ticker is one TradingView-style ticker (BTCUSDT for spot, BTCUSDT.P for a perpetual such as BTC/USDT:USDT; empty for anything else such as a dated future or an option); timenow is the same as timestamp. ' +
-  'The three new names are not in the default body; use them in your own template. ' +
+  'pnl is in the market\'s own currency, which `currency` names (USDT, EUR, BTC...; empty when the symbol does not say); notional is size times price in the quote currency (notional_usd is empty on a market quoted in anything but USD, USDT or USDC). ' +
+  'The newer names (action_upper, ticker, timenow, currency, notional) are not in the default body; use them in your own template. ' +
   'For an OKX signal bot use TWO destinations, each with the message pasted from the matching Enter or Exit tab of OKX\'s own signal-bot setup (OKX\'s Enter signal takes investmentType percentage_balance, its Exit signal only percentage_position): ' +
   'an open-only one (onClose false) with {"action":"{{action_upper}}","instrument":"{{ticker}}","signalToken":"{{secret.OKX_TOKEN}}","timestamp":"{{timenow}}","maxLag":"300","orderType":"market","orderPriceOffset":"","investmentType":"percentage_balance","amount":"100"}, ' +
   'and a close-only one (onOpen false) with the same fields but "investmentType":"percentage_position" and "maxLag":"3600" (advise 2700 to 3600, OKX\'s maximum is 3600): retries alone span about 21 minutes and an exit can also wait for an earlier event, so an exit can reach OKX far more than 300 s after the fill; a retried exit older than maxLag is rejected by OKX while the delivery log can still show it as sent. ' +
@@ -49,7 +50,7 @@ const TEMPLATE_HELP =
   'Use {{secret.NAME}} for a token or key from `secrets` (write-only: encrypted, never shown again, filled in only when the request is sent). ' +
   'Use {{const.NAME}} for a fixed, NON-SECRET value from `constants` (constants are stored and shown as plain text: put tokens and keys in `secrets` or `headers`, whose values are encrypted and never shown again). ' +
   'The text must be valid JSON once filled in: put {{variables}} inside quotes for text and bare for numbers (e.g. {"side": "{{side}}", "px": {{price}}}). Unknown variables are rejected. ' +
-  'Leave bodyTemplate empty to send the default body (the original 22 fields as JSON: every variable above except action_upper, ticker and timenow). Preview it first with preview_bot_webhook.'
+  'Leave bodyTemplate empty to send the default body (the original 22 fields as JSON: every variable above except action_upper, ticker, timenow, currency and notional). Preview it first with preview_bot_webhook.'
 
 const WEBHOOK_PLAN_NOTE =
   'Needs a TradeStaq plan that includes signal forwarding (the server answers 403 plan_required otherwise; reading, deleting and the delivery log stay open after a downgrade). ' +

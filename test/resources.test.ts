@@ -89,8 +89,8 @@ describe('tradestaq://portfolio', () => {
 describe('tradestaq://bots', () => {
   it('has strategy, exchange, paper/live and PnL for every bot', async () => {
     expect(await readResource('bots')).toEqual([
-      { id: 'b1', name: 'Trade Wind · BTC · 4h', status: 'active', strategy: 'Trade Wind', symbol: 'BTC/USDT', exchange: 'Kucoin Paper', isPaper: true, pnl: -187.36 },
-      { id: 'b2', name: 'StormRider · ADA · 4h', status: 'paused', strategy: 'StormRider', symbol: 'ADA/USDT:USDT', exchange: 'bybit', isPaper: false, pnl: 3.26 },
+      { id: 'b1', name: 'Trade Wind · BTC · 4h', status: 'active', strategy: 'Trade Wind', symbol: 'BTC/USDT', exchange: 'Kucoin Paper', isPaper: true, pnl: -187.36, currency: 'USDT' },
+      { id: 'b2', name: 'StormRider · ADA · 4h', status: 'paused', strategy: 'StormRider', symbol: 'ADA/USDT:USDT', exchange: 'bybit', isPaper: false, pnl: 3.26, currency: 'USDT' },
     ])
   })
 
