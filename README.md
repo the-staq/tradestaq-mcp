@@ -5,7 +5,7 @@
 
 **[Website](https://tradestaq.com)** · **[Docs](https://tradestaq.com/docs)** · **[MCP / AI Tools](https://tradestaq.com/mcp)** · **[Pricing](https://tradestaq.com/pricing)**
 
-**56 AI-powered trading tools for Claude, Cursor, and any MCP client.**
+**55 AI-powered trading tools for Claude, Cursor, and any MCP client.**
 
 Create strategies, backtest them, deploy trading bots, copy top traders, monitor positions, and manage your crypto portfolio, all from conversation. Supports Binance, Bybit, OKX, Bitget, Hyperliquid, dYdX, and more.
 
@@ -82,12 +82,12 @@ Then point your MCP client to `dist/index.js`.
 
 ## Authenticate
 
-After adding the server, ask your AI assistant to log in:
+After adding the server, ask your AI assistant to sign in:
 
-- **"Log me in to TradeStaq"** — uses email/password directly
-- **"Authenticate with TradeStaq"** — opens a browser window for secure OAuth login
+- **"Authenticate with TradeStaq"** — opens a browser window for secure OAuth login (`authenticate`)
+- If you already hold a TradeStaq access token (CI, a headless machine), store it with `set_token`
 
-Credentials never enter the chat when using the browser flow. Token is stored locally at `~/.tradestaq/mcp-config.json` with restricted permissions (0600).
+There is no email/password sign-in: credentials never enter the chat. The token is stored locally at `~/.tradestaq/mcp-config.json` with restricted permissions (0600). On the hosted server (`https://mcp.tradestaq.com/mcp`), authorize the TradeStaq connector in your MCP client instead; these tools are for local installs.
 
 ## Tools
 
@@ -95,7 +95,6 @@ Credentials never enter the chat when using the browser flow. Token is stored lo
 
 | Tool | Description |
 |------|-------------|
-| `login` | Log in with email and password |
 | `authenticate` | Log in via browser (OAuth + PKCE) |
 | `check_auth` | Check authentication status |
 | `set_token` | Manually set a JWT token |
@@ -239,7 +238,7 @@ MCP resources provide browsable data that AI clients can read directly:
 ┌──────────────┐◄──────────►┐                  ┌────────────────►┌──────────────┐
 │Claude Desktop│             │                  │                 │              │
 │Cursor / CLI  │             │  tradestaq-mcp   │   Bearer JWT    │  TradeStaq   │
-└──────────────┘             │  56 tools        │◄────────────────│  API         │
+└──────────────┘             │  55 tools        │◄────────────────│  API         │
                              │  3 prompts       │                 │              │
 ┌──────────────┐  HTTP+SSE  │  3 resources      │                 └──────────────┘
 │ Any MCP      │◄──────────►│                  │
@@ -249,7 +248,7 @@ MCP resources provide browsable data that AI clients can read directly:
 
 - **Two transports:** stdio (local, default) and HTTP+SSE (remote, `--http` flag)
 - Hosted at `https://mcp.tradestaq.com/mcp` for remote clients
-- JWT auth via OAuth PKCE or email/password login
+- JWT auth via OAuth PKCE (`authenticate`) or a stored token (`set_token`)
 - All tools return structured JSON with error contract
 - Token auto-refresh before the access token expires. Several local copies (say an interactive session plus headless `claude -p` runs) can share one sign-in: they refresh one at a time under a lockfile next to `~/.tradestaq/mcp-config.json`, and a copy whose tokens another one rotated picks up the new pair from the file
 
@@ -298,6 +297,8 @@ All tool errors return structured responses:
 ```
 
 Error codes: `AUTH_EXPIRED`, `TIMEOUT`, `RATE_LIMITED`, `NETWORK_ERROR`, `HTTP_4xx`, `HTTP_5xx`.
+
+`AUTH_EXPIRED` means there is no sign-in, or the API refused it with HTTP 401 (expired or revoked; a local install first tries one automatic token refresh when it holds a refresh token). Sign in again with `authenticate` or `set_token` (on the hosted server: re-authorize the connector).
 
 ## Security
 

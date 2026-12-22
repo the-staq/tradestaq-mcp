@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Removed
+- **The `login` tool (email and password).** It posted to `/api/users/login`, a route the TradeStaq server does not have, so every call failed with HTTP 404. The ways in are `authenticate` (browser OAuth, local installs) and `set_token` (an access token you already hold); a hosted server is still signed in through the client connector. The server now has 55 tools (was 56); the README and the `package.json` description say so.
+- No tool text points to `login` any more: `check_auth`, `logout`, `set_token`, the "not authenticated" error and the hosted `authenticate` refusal (which offered `login` as a fallback, although `login` was refused on a hosted server too) now name `authenticate` or `set_token`, or on a hosted server the connector.
+
+### Fixed
+- **A refused sign-in is reported as `AUTH_EXPIRED`.** The TradeStaq server now answers HTTP 401 on `GET /api/bots` and `GET /api/exchanges` when the sign-in is missing, expired or revoked (it answered an empty list before). Any 401 without a code of its own is now `AUTH_EXPIRED` (not retryable), with a message to sign in again with `authenticate` or `set_token` (hosted: re-authorize the connector); before, it was `HTTP_401` with the server's `Unauthorized`. A local install still tries one token refresh and resend first. A 401 that names its own code keeps it: the exchange markets route's `auth_error` means the exchange's API key was refused, not the TradeStaq sign-in.
+- **`get_portfolio` no longer turns a failed bots read into "0 active bots".** It read a failed `GET /api/bots` as no bots, so a dead sign-in came back as a normal-looking portfolio. Any failure of that read now fails the call with its error (`AUTH_EXPIRED` for a 401); the `tradestaq://portfolio` resource reports it as its `error`.
+- `get_candles` without an `exchange` stops at a refused sign-in (`AUTH_EXPIRED`) instead of falling back to the public Binance feed, whose request would be refused too.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added

@@ -7,11 +7,15 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
  * The portfolio overview get_portfolio and the tradestaq://portfolio resource both return.
  * /api/v1/portfolio returns { total, change24h, exchanges, topAssets, connected } -- never
  * totalBalance/positions/activeBots. The bot count comes from a separate call.
+ *
+ * A failed bots read fails the whole overview. It used to be read as "no bots", so a dead
+ * sign-in (GET /api/bots answers 401) came back as a portfolio with 0 active bots instead
+ * of AUTH_EXPIRED, and the agent never learned it had to sign in again.
  */
 export async function fetchPortfolioSummary() {
   const [portfolioData, botsData] = await Promise.all([
     api<any>('/api/v1/portfolio'),
-    api<any>('/api/bots').catch(() => ({ docs: [] })),
+    api<any>('/api/bots'),
   ])
   const bots = botsData.docs || botsData.bots || []
   return {

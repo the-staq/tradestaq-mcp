@@ -230,8 +230,9 @@ async function refreshTokenIfNeeded(): Promise<void> {
     return
   }
 
-  // Legacy path: Payload session tokens (email/password login), no OAuth refresh
-  // token. Refresh via Payload's endpoint when expiring within 1 hour.
+  // Legacy path: a token with no OAuth refresh token (one stored by set_token, or by the
+  // email/password login tool older versions had). Refresh via Payload's endpoint when
+  // expiring within 1 hour.
   if (!config.tokenExpiresAt) return
   const oneHour = 60 * 60 * 1000
   if (config.tokenExpiresAt - Date.now() > oneHour) return
@@ -339,7 +340,7 @@ export async function api<T = unknown>(
   if (!token) {
     throw new ApiError(401, 'AUTH_EXPIRED', store
       ? 'Not authenticated. This hosted TradeStaq MCP server expects a bearer token from your client connector — authorize the TradeStaq connector (OAuth) so it attaches one per request.'
-      : 'Not authenticated. Run the authenticate tool first.')
+      : 'Not authenticated. Sign in with `authenticate` (browser sign-in) or `set_token` (an access token you already hold), then try again.')
   }
 
   const url = `${config.baseUrl}${path}`
@@ -412,7 +413,23 @@ export async function api<T = unknown>(
         // The machine-readable code: `error.code` (nested envelope) or a top-level `code`
         // (e.g. the Strategy Lab basket 400s). It reaches the agent's context, so only a
         // short identifier is accepted; anything else falls back to HTTP_<status>.
-        const code = (parseOk ? [data?.error?.code, data?.code].find(isSafeErrorCode) : undefined) ?? `HTTP_${res.status}`
+        const serverCode = parseOk ? [data?.error?.code, data?.code].find(isSafeErrorCode) : undefined
+
+        // A 401 without a code of its own means the sign-in was refused: no token, or one
+        // that is expired or revoked (GET /api/bots and /api/exchanges answer
+        // {message:'Unauthorized'} rather than an empty list). Reported as AUTH_EXPIRED, the
+        // code a missing token gets above, so the agent knows to sign in again instead of
+        // reading it as an ordinary failure. Status stays 401, so the one refresh-and-resend
+        // below still runs first. A 401 that names its own code keeps it: e.g. the exchange
+        // markets route's `auth_error` is the EXCHANGE's API key being refused, not this sign-in.
+        if (res.status === 401 && !serverCode) {
+          throw new ApiError(401, 'AUTH_EXPIRED', store
+            ? 'The TradeStaq API refused this request\'s bearer token (HTTP 401): it is missing, expired or revoked. Re-authorize the TradeStaq connector in your MCP client (OAuth) so it attaches a fresh token.'
+            : 'The TradeStaq API refused the stored sign-in (HTTP 401): it is expired or revoked. Sign in again with `authenticate` (browser sign-in) or `set_token` (an access token you already hold), then try again.',
+            false)
+        }
+
+        const code = serverCode ?? `HTTP_${res.status}`
         const message = parseOk
           ? (data?.error?.message ?? data?.error ?? data?.message ?? `API returned ${res.status}`)
           : `API returned ${res.status} with a non-JSON response`

@@ -87,6 +87,33 @@ describe('OAuth refresh (stdio)', () => {
     expect(mockFetch.mock.calls[2][1].headers.Authorization).toBe('Bearer new-access')
   })
 
+  it('a 401 whose refresh is refused is AUTH_EXPIRED, and the dead tokens are cleared', async () => {
+    state.current.tokenExpiresAt = Date.now() + 60 * 60 * 1000 // healthy → no proactive refresh
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) })
+      .mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) })
+
+    await expect(api('/api/bots')).rejects.toMatchObject({ status: 401, code: 'AUTH_EXPIRED', retryable: false })
+    expect(mockFetch.mock.calls.map((c) => c[0])).toEqual([
+      'https://www.tradestaq.com/api/bots',
+      'https://www.tradestaq.com/api/oauth/token',
+    ])
+    expect(state.current.token).toBeUndefined()
+    expect(state.current.refreshToken).toBeUndefined()
+  })
+
+  it('a 401 again after a successful refresh is AUTH_EXPIRED, with one resend only', async () => {
+    state.current.tokenExpiresAt = Date.now() + 60 * 60 * 1000
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'new-access', refresh_token: 'tsr_2', expires_in: 3600 }) })
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) })
+
+    await expect(api('/api/exchanges')).rejects.toMatchObject({ status: 401, code: 'AUTH_EXPIRED' })
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    expect(mockFetch.mock.calls[2][1].headers.Authorization).toBe('Bearer new-access')
+  })
+
   it('clears tokens when the refresh token is rejected (invalid_grant)', async () => {
     mockFetch.mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) })
 

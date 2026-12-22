@@ -58,44 +58,9 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
     }],
   })
 
-  server.tool(
-    'login',
-    'Log in to TradeStaq with email and password and store the returned access token locally. Simple credential login for automation and headless use; for interactive users prefer authenticate (browser OAuth, where credentials never enter the chat). Credentials are sent directly to the TradeStaq API over HTTPS and are not persisted — only the returned token is saved.',
-    {
-      email: z.string().describe('The user\'s TradeStaq account email address.'),
-      password: z.string().describe('The user\'s TradeStaq password. Sent to the API over HTTPS; never stored.'),
-    },
-    { title: 'Log In', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    async ({ email, password }) => {
-      if (transport === 'http') return hostedGuard()
-      const config = loadConfig()
-      try {
-        const loginUrl = `${config.baseUrl}/api/users/login`
-        const res = await fetch(loginUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
-          // A redirect is refused, never followed (see redirectError).
-          redirect: 'manual',
-        })
-        if (isRedirect(res)) {
-          return { isError: true, content: [{ type: 'text' as const, text: `Login failed: ${redirectError(res, loginUrl).message}` }] }
-        }
-        const { data, parseOk, raw } = await readOAuthJson(res)
-        if (!res.ok || !data.token) {
-          const msg = parseOk
-            ? (data.errors?.[0]?.message || data.message || 'Login failed')
-            : (raw ? `HTTP ${res.status} (non-JSON response)` : `HTTP ${res.status} with an empty response body`)
-          return { isError: true, content: [{ type: 'text' as const, text: `Login failed: ${msg}` }] }
-        }
-        saveConfig({ ...config, token: data.token, tokenExpiresAt: Date.now() + 7 * 24 * 3600 * 1000 })
-        const userName = data.user?.name || data.user?.email || email
-        return { content: [{ type: 'text' as const, text: `Logged in as ${userName}. You can now use all TradeStaq tools.` }] }
-      } catch (err) {
-        return { isError: true, content: [{ type: 'text' as const, text: `Login failed: ${(err as Error).message}` }] }
-      }
-    },
-  )
+  // There is no email/password tool: the `login` tool posted to /api/users/login, a route
+  // the TradeStaq server does not have (it always answered 404), so it was removed. The ways
+  // in are `authenticate` (browser OAuth) and `set_token` (a token the user already holds).
 
   server.tool(
     'authenticate',
@@ -119,7 +84,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
           isError: true,
           content: [{
             type: 'text' as const,
-            text: `This is a hosted TradeStaq MCP server, so the browser-OAuth "authenticate" tool does not apply — its loopback + browser step runs on the server, not your machine. Authenticate at the connector level instead: your MCP client discovers the OAuth flow from this server's /.well-known/oauth-protected-resource and attaches a bearer token automatically (authorize the TradeStaq connector in your client's settings). The "authenticate" tool only works for local (stdio) installs. If your client cannot perform connector OAuth, use "login" with email and password as a fallback.`,
+            text: `This is a hosted TradeStaq MCP server, so the browser-OAuth "authenticate" tool does not apply — its loopback + browser step runs on the server, not your machine. Authenticate at the connector level instead: your MCP client discovers the OAuth flow from this server's /.well-known/oauth-protected-resource and attaches a bearer token automatically (authorize the TradeStaq connector in your client's settings). The "authenticate" tool only works for local (stdio) installs.`,
           }],
         }
       }
@@ -350,7 +315,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
       if (!authed) {
         return { content: [{ type: 'text' as const, text: store
           ? 'Not authenticated. This hosted TradeStaq MCP server expects a bearer token from your client connector — authorize the TradeStaq connector (OAuth) so it attaches one per request.'
-          : 'Not authenticated. Use `authenticate` (browser OAuth, recommended — lets you pick a scope) or `login` (email/password) to sign in.' }] }
+          : 'Not authenticated. Use `authenticate` (browser OAuth, recommended — lets you pick a scope) or `set_token` (an access token you already hold) to sign in.' }] }
       }
       try {
         const data = await api<CheckAuthResponse>('/api/v1/user/me')
@@ -427,7 +392,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
     },
   )
 
-  server.tool('set_token', 'Manually store a TradeStaq JWT access token instead of logging in through the browser. Advanced / automation use only — most users should call authenticate (browser OAuth) or login (email + password) instead. The token is saved locally to ~/.tradestaq/mcp-config.json with an assumed 7-day expiry. Use this when you already hold a valid token, e.g. in CI or a headless environment.', {
+  server.tool('set_token', 'Manually store a TradeStaq JWT access token instead of logging in through the browser. Advanced / automation use only — most users should call authenticate (browser OAuth) instead. The token is saved locally to ~/.tradestaq/mcp-config.json with an assumed 7-day expiry. Use this when you already hold a valid token, e.g. in CI or a headless environment.', {
     token: z.string().describe('A valid TradeStaq JWT access token.'),
     baseUrl: z.string().optional().describe('Optional API base URL override for self-hosted or staging servers. Defaults to the production TradeStaq API.'),
   }, { title: 'Set Token', readOnlyHint: false, destructiveHint: false, idempotentHint: true }, async ({ token, baseUrl }) => {
@@ -476,6 +441,6 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
   server.tool('logout', 'Remove the stored TradeStaq credentials from local config (~/.tradestaq/mcp-config.json), signing the user out. Also clears the cached OAuth client so the next authenticate registers cleanly — call this before re-authenticating with a different scope.', {}, { title: 'Log Out', readOnlyHint: false, destructiveHint: false, idempotentHint: true }, async () => {
     if (transport === 'http') return hostedGuard()
     clearToken()
-    return { content: [{ type: 'text' as const, text: 'Logged out. Use login to sign in again.' }] }
+    return { content: [{ type: 'text' as const, text: 'Logged out. Use `authenticate` (browser sign-in) or `set_token` to sign in again.' }] }
   })
 }

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { api } from '../api.js'
+import { api, ApiError } from '../api.js'
 import { jsonResult, withErrorHandling } from '../helpers.js'
 import { OBJECT_ID, pathId } from '../path-id.js'
 import { resolveExchangeId } from '../resolve-exchange.js'
@@ -13,8 +13,11 @@ async function defaultExchangeId(): Promise<string> {
     const exchanges = Array.isArray(data?.docs) ? data.docs : Array.isArray(data?.exchanges) ? data.exchanges : []
     const active = exchanges.find((e: any) => e?.status === 'active' && (e.id || e._id))
     if (active) return String(active.id || active._id)
-  } catch {
-    // Candles are still available from the public feed; don't fail the call.
+  } catch (err) {
+    // A refused sign-in is reported, not taken for "no exchanges": the candles route needs
+    // the same sign-in, so falling back would only fail there.
+    if (err instanceof ApiError && err.code === 'AUTH_EXPIRED') throw err
+    // Otherwise candles are still available from the public feed; don't fail the call.
   }
   return 'binance'
 }
