@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+### Added
+- **Every money figure names its currency** (TradeStaq quote-currency program: a market's money is in its own currency, never converted to dollars). **Needs a TradeStaq server with the per-currency fields (the quote-currency release); older servers simply omit the server-sent fields and the tools fall back to the symbol.**
+  - `get_trade_history`: every trade has `currency`, the unit of its `pnl` (the settle currency of a contract, the quote of a spot pair: USDT on BTC/USDT:USDT, EUR on BTC/EUR, BTC on ETH/BTC). `priceCurrency` is given only when prices are in another currency (an inverse contract). The description says never to add pnl across currencies.
+  - `list_bots`, `get_bot_status` and the `tradestaq://bots` resource: `currency` per bot, the unit of `pnl` and of a fixed position size; left out for a bot whose symbol does not say (a basket).
+  - `list_top_traders`: `pnlCurrency` per trader, the unit of its `pnl`; a pnl sort ranks within one currency.
+  - `get_positions`: `currency` per position when the server sends it.
+  - `get_performance_metrics`: the description now explains `currency`, `currencyBasis` (`one`, `par`, `mixed`), `byCurrency`, and that the top-level money figures are `null` when the trades are in different currencies. The tool already returned these fields unchanged.
+  - Webhook body templates: `{{currency}}` (the currency `{{pnl}}` is in) and `{{notional}}` (size times price in the quote currency). They are not in the default body.
+
+### Changed
+- `list_bots` and `get_bot_status` rows gain a `currency` field (USDT bots now read `"currency": "USDT"`); every other value is unchanged.
+
 ### Fixed
 - **`search_markets` works with a platform name.** It put the `exchange` value into `/api/exchanges/<exchange>/markets` as it was, but that route takes only an account ID, so a platform name such as `"bybit"` got a 404.
   - It now takes an account ID from `list_exchanges` (sent unchanged, with no extra call), or a platform name, account label or exchange slug. A name is looked up in your accounts and must match exactly one of them.

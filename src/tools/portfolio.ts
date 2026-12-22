@@ -32,6 +32,8 @@ export async function fetchOpenPositions() {
     symbol: p.symbol, side: p.side, size: p.size,
     entryPrice: p.entryPrice, currentPrice: p.markPrice,
     pnl: p.pnl, pnlPercent: p.percentage, exchange: p.exchange, exchangeId: p.exchangeId, leverage: p.leverage,
+    // The unit of pnl: the market's own currency, when the server says it.
+    ...(typeof p.currency === 'string' && p.currency ? { currency: p.currency } : {}),
   }))
 }
 
