@@ -368,11 +368,16 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
         // so subsequent tool calls don't keep hitting the same wall.
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           if (!store) clearToken()  // never mutate the shared file token in hosted mode
+          const detail = `HTTP ${err.status}${err.code === 'INSUFFICIENT_SCOPE' ? ', insufficient_scope' : ''}`
           return {
             isError: true,
             content: [{
               type: 'text' as const,
-              text: `Not authenticated. The server rejected the stored token (HTTP ${err.status}${err.code === 'INSUFFICIENT_SCOPE' ? ', insufficient_scope' : ''}). Run \`authenticate\` to sign in again.`,
+              // Hosted: authenticate and set_token are refused there (hostedGuard), so point to
+              // the connector, which owns this request's bearer.
+              text: store
+                ? `Not authenticated. The server rejected this request's bearer token (${detail}). Re-authorize the TradeStaq connector in your MCP client (OAuth) so it attaches a fresh token.`
+                : `Not authenticated. The server rejected the stored token (${detail}), so it was removed. Sign in again with \`authenticate\` (browser sign-in) or \`set_token\` (an access token you already hold).`,
             }],
           }
         }

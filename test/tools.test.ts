@@ -9,9 +9,7 @@ import { registerBotTools } from '../src/tools/bot.js'
 import { registerTradeTools } from '../src/tools/trades.js'
 import { registerCopyTradingTools } from '../src/tools/copy-trading.js'
 import { registerAdvisorTools } from '../src/tools/advisor.js'
-import { registerStrategyLabTools } from '../src/tools/strategy-lab.js'
-import { registerShareTools } from '../src/tools/share.js'
-import { registerWebhookTools } from '../src/tools/webhooks.js'
+import { createServer as createFullServer } from '../src/server.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -74,27 +72,17 @@ describe('tool registration', () => {
   })
 })
 
-// Every tool the server registers, the way src/index.ts builds it. The README and the
-// package.json description state this count.
+// Every tool the server registers. The README and the package.json description state this count.
 describe('the full tool set', () => {
+  // The server exactly as src/index.ts builds it, so a tool file added there is counted here.
   function registeredToolNames(transport: 'http' | 'stdio'): string[] {
-    const server = createServer()
-    const spy = vi.spyOn(server, 'tool')
-    registerAuthTools(server, transport)
-    registerMarketTools(server)
-    registerPortfolioTools(server)
-    registerStrategyTools(server)
-    registerStrategyLabTools(server)
-    registerBacktestTools(server)
-    registerBotTools(server)
-    registerTradeTools(server)
-    registerShareTools(server)
-    registerWebhookTools(server)
-    registerCopyTradingTools(server)
-    registerAdvisorTools(server)
-    const names = spy.mock.calls.map((c) => c[0] as string)
-    spy.mockRestore()
-    return names
+    const spy = vi.spyOn(McpServer.prototype, 'tool')
+    try {
+      createFullServer(transport, '0.0.0-test')
+      return spy.mock.calls.map((c) => c[0] as string)
+    } finally {
+      spy.mockRestore()
+    }
   }
 
   it.each(['stdio', 'http'] as const)('%s: 55 tools, each registered once', (transport) => {

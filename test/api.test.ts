@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockLoadConfig, mockFetch } = vi.hoisted(() => ({
+const { mockLoadConfig, mockSaveConfig, mockFetch } = vi.hoisted(() => ({
   mockLoadConfig: vi.fn(),
+  mockSaveConfig: vi.fn(),
   mockFetch: vi.fn(),
 }))
 
 vi.mock('../src/config.js', () => ({
   loadConfig: mockLoadConfig,
   reloadConfig: mockLoadConfig,
+  saveConfig: mockSaveConfig,
   withConfigLock: (fn: () => Promise<unknown>) => fn(),
 }))
 
@@ -444,8 +446,11 @@ describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
     expect(err.message).toContain('`authenticate`')
     expect(err.message).toContain('`set_token`')
     expect(err.message).not.toMatch(/\blogin\b/i)
-    // No refresh token stored: nothing to renew, so one request and no resend.
+    // No refresh token stored: nothing to renew, so one request and no resend. The refused
+    // token is removed, so authenticate does not answer "Already authenticated" for it.
     expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockSaveConfig).toHaveBeenCalledTimes(1)
+    expect(mockSaveConfig.mock.calls[0][0]).toMatchObject({ baseUrl: 'https://tradestaq.com', token: undefined, tokenExpiresAt: undefined })
   })
 
   it('a 401 with a non-JSON body is AUTH_EXPIRED too', async () => {
@@ -460,6 +465,8 @@ describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
     expect(err.message).toContain('connector')
     expect(err.message).not.toContain('set_token')
     expect(mockFetch).toHaveBeenCalledTimes(1)
+    // The shared file token is never touched in hosted mode.
+    expect(mockSaveConfig).not.toHaveBeenCalled()
   })
 
   it('a 401 that names its own code keeps it (the exchange markets route: the exchange API key was refused)', async () => {
@@ -467,6 +474,8 @@ describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
     await expect(api('/api/exchanges/6b0700000000000000000001/markets')).rejects.toMatchObject({
       status: 401, code: 'auth_error', message: 'API key invalid or expired',
     })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockSaveConfig).not.toHaveBeenCalled()
   })
 
   it('the missing-token error points to authenticate and set_token as well', async () => {

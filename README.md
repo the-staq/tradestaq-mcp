@@ -87,7 +87,7 @@ After adding the server, ask your AI assistant to sign in:
 - **"Authenticate with TradeStaq"** — opens a browser window for secure OAuth login (`authenticate`)
 - If you already hold a TradeStaq access token (CI, a headless machine), store it with `set_token`
 
-There is no email/password sign-in: credentials never enter the chat. The token is stored locally at `~/.tradestaq/mcp-config.json` with restricted permissions (0600). On the hosted server (`https://mcp.tradestaq.com/mcp`), authorize the TradeStaq connector in your MCP client instead; these tools are for local installs.
+There is no email/password sign-in. With `authenticate`, no credential enters the chat; `set_token` passes the token through the chat, so use it only where that is acceptable. The token is stored locally at `~/.tradestaq/mcp-config.json` with restricted permissions (0600). On the hosted server (`https://mcp.tradestaq.com/mcp`), authorize the TradeStaq connector in your MCP client instead; these tools are for local installs.
 
 ## Tools
 
@@ -298,7 +298,7 @@ All tool errors return structured responses:
 
 Error codes: `AUTH_EXPIRED`, `TIMEOUT`, `RATE_LIMITED`, `NETWORK_ERROR`, `HTTP_4xx`, `HTTP_5xx`.
 
-`AUTH_EXPIRED` means there is no sign-in, or the API refused it with HTTP 401 (expired or revoked; a local install first tries one automatic token refresh when it holds a refresh token). Sign in again with `authenticate` or `set_token` (on the hosted server: re-authorize the connector).
+`AUTH_EXPIRED` means there is no sign-in, or the API refused it with HTTP 401 (expired or revoked; a local install first tries one automatic token refresh when it holds a refresh token). Sign in again with `authenticate` or `set_token` (on the hosted server: re-authorize the connector). A 401 that carries its own code is not a sign-in problem and keeps that code: `auth_error` or `credential_unreadable` (from `search_markets` or `get_price`) means the exchange's API key was refused.
 
 ## Security
 
