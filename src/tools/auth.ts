@@ -3,9 +3,9 @@ import http from 'node:http'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { loadConfig, saveConfig, clearToken, normalizeBaseUrl } from '../config.js'
-import { api, ApiError, hasUsableToken, isRedirect, redirectError } from '../api.js'
+import { api, ApiError, hasUsableToken, isRedirect, isSafeErrorCode, redirectError } from '../api.js'
 import { getRequestStore } from '../request-context.js'
-import { baseUrlRefusal, DEV_BASE_URL_ENV, sameApiOrigin, trustedApiOrigin } from '../base-url.js'
+import { baseUrlRefusal, describeBaseUrl, DEV_BASE_URL_ENV, MAX_TOKEN_LENGTH, sameApiOrigin, trustedApiOrigin, unusableTokenReason } from '../base-url.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
 interface CheckAuthResponse {
@@ -135,10 +135,13 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
           const oauthError = url.searchParams.get('error')
 
           if (oauthError) {
+            // Anyone can load this local URL: the error is shown only as an OAuth error code
+            // (a short identifier), never as given, on the page or to the agent.
+            const code = isSafeErrorCode(oauthError) ? oauthError : 'unknown_error'
             res.writeHead(400, { 'Content-Type': 'text/html' })
-            res.end(`<html><body><h2>Authentication denied</h2><p>${oauthError}</p></body></html>`)
+            res.end(`<html><body><h2>Authentication denied</h2><p>${code}</p></body></html>`)
             srv.close()
-            resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth denied: ${oauthError}` }] })
+            resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth denied: ${code}` }] })
             return
           }
 
@@ -410,37 +413,50 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
     },
   )
 
-  server.tool('set_token', `Manually store a TradeStaq JWT access token instead of logging in through the browser. Advanced / automation use only — most users should call authenticate (browser OAuth) instead. The token is saved locally to ~/.tradestaq/mcp-config.json with an assumed 7-day expiry. Use this when you already hold a valid token, e.g. in CI or a headless environment. A token is only ever sent to the official TradeStaq API (https://www.tradestaq.com): any other baseUrl is refused and nothing is saved.`, {
-    token: z.string().describe('A valid TradeStaq JWT access token.'),
-    baseUrl: z.string().optional().describe(`Optional API base URL. Only the official TradeStaq API is accepted: https://www.tradestaq.com (https://tradestaq.com is stored as www), the default. For local development of TradeStaq itself, http://localhost or http://127.0.0.1 (any port) is accepted only while ${DEV_BASE_URL_ENV}=1 is set in this MCP server's environment. Anything else is refused: the token and the URL are not saved and nothing is sent.`),
+  server.tool('set_token', `Manually store a TradeStaq JWT access token instead of logging in through the browser. Advanced / automation use only — most users should call authenticate (browser OAuth) instead. The token is saved locally to ~/.tradestaq/mcp-config.json with an assumed 7-day expiry; it replaces the stored sign-in (a browser sign-in's refresh token is removed). Use this when you already hold a valid token, e.g. in CI or a headless environment. A token is only ever sent to the official TradeStaq API (https://www.tradestaq.com): any other baseUrl is refused and nothing is saved.`, {
+    token: z.string()
+      .max(MAX_TOKEN_LENGTH)
+      .regex(/^[\x21-\x7e]+$/, 'A token is printable ASCII with no spaces or line breaks')
+      .describe('A valid TradeStaq JWT access token (printable ASCII, no spaces or line breaks).'),
+    baseUrl: z.string().max(2048).optional().describe(`Optional API base URL. Only the official TradeStaq API is accepted: https://www.tradestaq.com (https://tradestaq.com is read as www), the default. For local development of TradeStaq itself, http://localhost or http://127.0.0.1 (any port) is accepted only while ${DEV_BASE_URL_ENV}=1 is set in this MCP server's environment. Anything else is refused: the token and the URL are not saved and nothing is sent.`),
   }, { title: 'Set Token', readOnlyHint: false, destructiveHint: false, idempotentHint: true }, async ({ token, baseUrl }) => {
     if (transport === 'http') return hostedGuard()
+    // Also checked here, for a call that reaches the handler without the schema check.
+    const unusable = unusableTokenReason(token)
+    if (unusable) return { isError: true, content: [{ type: 'text' as const, text: `Token not saved: ${unusable}.` }] }
     const config = loadConfig()
     // A baseUrl that is empty once normalized (e.g. only spaces) counts as none given: the
     // current base URL is kept.
     const newBaseUrl = baseUrl === undefined ? '' : normalizeBaseUrl(baseUrl)
     // The base URL the token would be sent to: the one given, else the current one. Refused
-    // unless it is an allowed API origin (base-url.ts); then nothing is saved.
+    // unless it is an allowed API origin (base-url.ts); then nothing is saved. What is stored is
+    // that checked origin, not the string given.
     const target = newBaseUrl || config.baseUrl
-    if (!trustedApiOrigin(target)) {
+    const origin = trustedApiOrigin(target)
+    if (!origin) {
       return { isError: true, content: [{ type: 'text' as const, text: `Token not saved. ${baseUrlRefusal(target)}` }] }
     }
-    // A browser sign-in for another API than this token's: its refresh token and OAuth client
-    // belong to that server, so they are dropped here (and never sent to this one, see
-    // oauthRefreshOnce).
-    const otherSignIn = !sameApiOrigin(config.oauthClientIdForBaseUrl, target)
-    const droppedRefresh = otherSignIn && !!config.refreshToken
+    // TRADESTAQ_BASE_URL overrides the file: a different baseUrl would be saved but never used.
+    const envBase = normalizeBaseUrl(process.env.TRADESTAQ_BASE_URL ?? '')
+    if (newBaseUrl && envBase && trustedApiOrigin(envBase) !== origin) {
+      return { isError: true, content: [{ type: 'text' as const, text: `Token not saved: TRADESTAQ_BASE_URL is set in this MCP server's environment (${describeBaseUrl(envBase)}) and takes precedence over a baseUrl given here. Pass that base URL, or change the environment variable.` }] }
+    }
+    // This token replaces the stored sign-in. A browser sign-in's refresh token is removed: on a
+    // 401 it would otherwise renew THAT session (possibly another account) and resend the request
+    // with it. Its OAuth client registration is kept for the same API only (authenticate reuses it).
+    const droppedRefresh = !!config.refreshToken
+    const otherApi = !sameApiOrigin(config.oauthClientIdForBaseUrl, origin)
     saveConfig({
       ...config,
       token,
       tokenExpiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-      ...(newBaseUrl ? { baseUrl: newBaseUrl } : {}),
-      ...(otherSignIn
-        ? { refreshToken: undefined, refreshExpiresAt: undefined, oauthClientId: undefined, oauthClientIdForBaseUrl: undefined, oauthClientRefreshCapable: undefined }
-        : {}),
+      ...(newBaseUrl ? { baseUrl: origin } : {}),
+      refreshToken: undefined,
+      refreshExpiresAt: undefined,
+      ...(otherApi ? { oauthClientId: undefined, oauthClientIdForBaseUrl: undefined, oauthClientRefreshCapable: undefined } : {}),
     })
     const kept = baseUrl !== undefined && !newBaseUrl ? ' The baseUrl given was empty, so the API base URL was left unchanged.' : ''
-    const dropped = droppedRefresh ? ' The earlier browser sign-in was for another API base URL, so its refresh token was removed.' : ''
+    const dropped = droppedRefresh ? ' It replaces the earlier browser sign-in, whose refresh token was removed.' : ''
     return { content: [{ type: 'text' as const, text: `Token saved. You can now use all TradeStaq tools.${kept}${dropped}` }] }
   })
 

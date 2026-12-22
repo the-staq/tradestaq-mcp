@@ -1,6 +1,6 @@
 import { loadConfig, reloadConfig, saveConfig, isAuthenticated, withConfigLock, type McpConfig } from './config.js'
 import { requestContext } from './request-context.js'
-import { baseUrlRefusal, sameApiOrigin, trustedApiOrigin } from './base-url.js'
+import { baseUrlRefusal, sameApiOrigin, trustedApiOrigin, unusableTokenReason } from './base-url.js'
 
 export class ApiError extends Error {
   constructor(
@@ -289,6 +289,17 @@ function parseRetryAfter(res: Response): number | undefined {
   return Number.isFinite(secs) && secs >= 0 ? Math.min(secs * 1000, 30_000) : undefined
 }
 
+/**
+ * A fetch error message as the agent may see it: the token and anything after "Bearer" are
+ * replaced, and it is capped. fetch and undici can quote a header value in an error.
+ */
+function redactCredentials(message: unknown, token: string): string {
+  let text = typeof message === 'string' ? message : 'unknown error'
+  if (token) text = text.split(token).join('[redacted]')
+  text = text.replace(/bearer[\s\S]*/i, 'Bearer [redacted]')
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text
+}
+
 export interface ApiOptions {
   method?: string
   body?: unknown
@@ -371,6 +382,15 @@ export async function api<T = unknown>(
     const timer = setTimeout(() => controller.abort(), options.timeout ?? 30_000)
 
     try {
+      // A token fetch would refuse in a header (a line break, a space, a control character) is
+      // refused here instead: fetch's own "invalid header value" error quotes the whole header.
+      const unusable = unusableTokenReason(token)
+      if (unusable) {
+        throw new ApiError(401, 'AUTH_EXPIRED', store
+          ? `The bearer token of this request cannot be used (${unusable}). Re-authorize the TradeStaq connector in your MCP client.`
+          : `The stored token cannot be used (${unusable}), so nothing was sent. Sign in again with \`authenticate\` (browser sign-in) or \`set_token\`.`,
+          false)
+      }
       const res = await fetch(url, {
         method: options.method ?? 'GET',
         headers: {
@@ -458,7 +478,7 @@ export async function api<T = unknown>(
           ? err
           : (err as Error).name === 'AbortError'
             ? new ApiError(408, 'TIMEOUT', 'Request timed out', retry)
-            : new ApiError(0, 'NETWORK_ERROR', `Failed to reach TradeStaq API: ${(err as Error).message}`, retry)
+            : new ApiError(0, 'NETWORK_ERROR', `Failed to reach TradeStaq API: ${redactCredentials((err as Error)?.message, token)}`, retry)
 
       // stdio: a 401 despite the proactive refresh (token revoked, clock skew,
       // or an expiry we missed). Another process sharing the config file may

@@ -7,7 +7,9 @@ import path from 'node:path'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { requestContext } from './request-context.js'
-import { createServer } from './server.js'
+import { createServer, hostedAuthorizationServer } from './server.js'
+import { loadConfig } from './config.js'
+import { baseUrlRefusal } from './base-url.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const version = fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf-8').trim()
@@ -18,6 +20,14 @@ const port = parseInt(process.env.MCP_PORT || '3100', 10)
 if (mode === 'http') {
   // Streamable HTTP transport, STATELESS: a fresh server+transport per request,
   // so a restart or deploy never drops live sessions (there are none to drop).
+
+  // The API base URL (TRADESTAQ_BASE_URL) must be an allowed origin: it receives every
+  // request's bearer, and clients are sent to it to sign in. Otherwise the server does not start.
+  const authServer = hostedAuthorizationServer()
+  if (!authServer) {
+    console.error(`TradeStaq MCP server not started. ${baseUrlRefusal(loadConfig().baseUrl)}`)
+    process.exit(1)
+  }
 
   const httpServer = http.createServer(async (req, res) => {
     // CORS headers for browser-based MCP clients
@@ -46,7 +56,6 @@ if (mode === 'http') {
     // /authorize and /token via RFC 8414 /.well-known/oauth-authorization-server.
     if (req.url === '/.well-known/oauth-protected-resource') {
       const mcpUrl = process.env.MCP_PUBLIC_URL || 'https://mcp.tradestaq.com/mcp'
-      const authServer = process.env.TRADESTAQ_BASE_URL || 'https://www.tradestaq.com'
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=300, s-maxage=3600',

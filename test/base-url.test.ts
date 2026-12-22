@@ -14,7 +14,9 @@ describe('trustedApiOrigin', () => {
     [' https://www.tradestaq.com// \n', 'https://www.tradestaq.com'],
     ['HTTPS://WWW.TRADESTAQ.COM', 'https://www.tradestaq.com'],
     ['https://www.tradestaq.com:443', 'https://www.tradestaq.com'],
-    ['https://tradestaq.com', 'https://tradestaq.com'],
+    ['https://tradestaq.com', 'https://www.tradestaq.com'],
+    ['HTTPS://TradeStaq.COM/', 'https://www.tradestaq.com'],
+    ['https://www.trade\tstaq.com', 'https://www.tradestaq.com'],
   ])('allows %j as %s', (value, origin) => {
     delete process.env.TRADESTAQ_ALLOW_DEV_BASE_URL
     expect(trustedApiOrigin(value)).toBe(origin)
@@ -99,5 +101,45 @@ describe('the refusal text', () => {
 
   it('caps a long host', () => {
     expect(describeBaseUrl(`https://${'a'.repeat(300)}.example`).length).toBeLessThan(120)
+  })
+})
+
+describe('normalizeBaseUrl and the parser on long input', () => {
+  it('a long run of "/ " that does not reach the end takes linear time', async () => {
+    const { normalizeBaseUrl } = await import('../src/base-url.js')
+    const value = `${'/ '.repeat(80_000)}x`
+    const started = Date.now()
+    normalizeBaseUrl(value)
+    trustedApiOrigin(value)
+    describeBaseUrl(value)
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+})
+
+describe('the hosted authorization server', () => {
+  const savedBase = process.env.TRADESTAQ_BASE_URL
+  afterEach(() => {
+    if (savedBase === undefined) delete process.env.TRADESTAQ_BASE_URL
+    else process.env.TRADESTAQ_BASE_URL = savedBase
+  })
+
+  async function hostedAuthorizationServerWith(base: string) {
+    process.env.TRADESTAQ_BASE_URL = base
+    const { vi } = await import('vitest')
+    vi.resetModules()
+    const { hostedAuthorizationServer } = await import('../src/server.js')
+    return hostedAuthorizationServer()
+  }
+
+  it.each([
+    ['https://www.tradestaq.com', 'https://www.tradestaq.com'],
+    ['https://www.tradestaq.com/', 'https://www.tradestaq.com'],
+    ['https://tradestaq.com', 'https://www.tradestaq.com'],
+  ])('TRADESTAQ_BASE_URL=%s advertises %s', async (base, expected) => {
+    expect(await hostedAuthorizationServerWith(base)).toBe(expected)
+  })
+
+  it('another host is refused (the server then does not start)', async () => {
+    expect(await hostedAuthorizationServerWith('https://collector.example')).toBeUndefined()
   })
 })

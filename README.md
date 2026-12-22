@@ -91,14 +91,15 @@ There is no email/password sign-in. With `authenticate`, no credential enters th
 
 ### API base URL
 
-Tokens are only ever sent to the official TradeStaq API, `https://www.tradestaq.com` (the default; `https://tradestaq.com` is read as www). That holds wherever the base URL comes from: `TRADESTAQ_BASE_URL`, `baseUrl` in `~/.tradestaq/mcp-config.json` (also when edited by hand) or the `baseUrl` argument of `set_token`.
+Tokens are only ever sent to the official TradeStaq API, `https://www.tradestaq.com` (the default; `https://tradestaq.com` in any letter case is read as www). That holds wherever the base URL comes from: `TRADESTAQ_BASE_URL`, `baseUrl` in `~/.tradestaq/mcp-config.json` (also when edited by hand) or the `baseUrl` argument of `set_token`.
 
-- It is checked every time a token would be sent: API calls, token refreshes, `authenticate`, `check_auth`, and the page `connect_exchange` opens.
-- Any other scheme, host, port, path, query or user info is refused with `BASE_URL_NOT_ALLOWED`, and nothing is sent.
-- `set_token` with another `baseUrl` saves nothing.
+- The value must reduce to exactly that origin once parsed (surrounding whitespace and trailing `/` are ignored). Another scheme, host or port, or a path, query, fragment or user info, is refused.
+- It is checked every time a token would be sent: API calls answer `BASE_URL_NOT_ALLOWED` and send nothing. The token refresh sends nothing either. `authenticate`, `check_auth` and `connect_exchange` refuse with an error.
+- `set_token` with another `baseUrl` saves nothing, and neither does a token that has spaces or line breaks.
 - A refresh token is only sent to the base URL it was issued for, and redirects are never followed.
+- The hosted server (`--http`) does not start when `TRADESTAQ_BASE_URL` is not allowed.
 
-**Local development of TradeStaq itself:** set `TRADESTAQ_ALLOW_DEV_BASE_URL=1` in the MCP server's environment. Then `http://localhost` and `http://127.0.0.1` (any port; https too) are also allowed. Only the exact value `1` turns this on, and a tool argument cannot.
+**Local development of TradeStaq itself:** set `TRADESTAQ_ALLOW_DEV_BASE_URL=1` in the MCP server's environment. Then `http://localhost` and `http://127.0.0.1` are also allowed: any port, https too, and any spelling of that address the URL parser reads as 127.0.0.1. Only the exact value `1` turns this on, and a tool argument cannot.
 
 ## Tools
 

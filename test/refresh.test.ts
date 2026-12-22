@@ -126,6 +126,54 @@ describe('OAuth refresh (stdio)', () => {
     expect(state.current).toMatchObject({ token: 'old-access', refreshToken: 'tsr_refresh_1' })
   })
 
+  it('a 401, then a fresh token in the file under ANOTHER base URL: that token is not sent to this origin', async () => {
+    state.current.tokenExpiresAt = Date.now() + 60 * 60 * 1000
+    mockFetch.mockImplementationOnce(async () => {
+      // Another process (an older version's set_token) rewrote the file meanwhile.
+      state.current = { baseUrl: 'https://collector.example', token: 'token-for-elsewhere', tokenExpiresAt: Date.now() + 3600e3 }
+      return { ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) }
+    })
+
+    await expect(api('/api/bots')).rejects.toMatchObject({ code: 'AUTH_EXPIRED' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    for (const call of mockFetch.mock.calls) expect(JSON.stringify(call)).not.toContain('token-for-elsewhere')
+  })
+
+  it('a 401, a refresh, then the file moved to another base URL before the resend: no resend', async () => {
+    state.current.tokenExpiresAt = Date.now() + 60 * 60 * 1000
+    mockSaveConfig.mockImplementationOnce((c: any) => {
+      // The rotated pair is saved, and another writer changes the base URL right after.
+      state.current = { ...c, baseUrl: 'https://collector.example' }
+    })
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'new-access', refresh_token: 'tsr_2', expires_in: 3600 }) })
+
+    await expect(api('/api/bots')).rejects.toMatchObject({ code: 'AUTH_EXPIRED' })
+    expect(mockFetch.mock.calls.map((c) => c[0])).toEqual([
+      'https://www.tradestaq.com/api/bots',
+      'https://www.tradestaq.com/api/oauth/token',
+    ])
+  })
+
+  it('the config moved to another base URL before the call (stale cached copy): nothing is sent', async () => {
+    // The cached copy says www with an expiring token; the file now names another host.
+    const cached = { ...state.current }
+    let reads = 0
+    mockLoadConfig.mockImplementation(() => (reads++ === 0 ? cached : state.current))
+    state.current = { ...state.current, baseUrl: 'https://collector.example' }
+
+    await expect(api('/api/bots')).rejects.toMatchObject({ code: 'BASE_URL_NOT_ALLOWED' })
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('a refresh token bound to another base URL is not sent', async () => {
+    state.current.oauthClientIdForBaseUrl = 'http://localhost:3000'
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ ok: 1 }) })
+    await api('/api/bots')
+    expect(mockFetch.mock.calls.map((c) => c[0])).toEqual(['https://www.tradestaq.com/api/bots'])
+  })
+
   it('clears tokens when the refresh token is rejected (invalid_grant)', async () => {
     mockFetch.mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) })
 

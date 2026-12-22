@@ -69,6 +69,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   for (const [k, v] of Object.entries(savedEnv)) {
     if (v === undefined) delete process.env[k]
@@ -293,19 +294,76 @@ describe('set_token: a token is only sent to an official TradeStaq host', () => 
     const res: any = await client.callTool({ name: 'set_token', arguments: { token: TOKEN, baseUrl: localUrl } })
     await client.close()
     expect(res.isError).toBeFalsy()
-    expect(res.content[0].text).toContain('its refresh token was removed')
+    expect(res.content[0].text).toContain('whose refresh token was removed')
     const file = JSON.parse(fs.readFileSync(configFile(), 'utf-8'))
     expect(file).toMatchObject({ baseUrl: localUrl, token: TOKEN })
     for (const key of ['refreshToken', 'refreshExpiresAt', 'oauthClientId', 'oauthClientIdForBaseUrl', 'oauthClientRefreshCapable']) expect(file).not.toHaveProperty(key)
   })
 
-  it('the same base URL keeps the browser sign-in as before', async () => {
-    writeConfigFile({ baseUrl: localUrl, refreshToken: REFRESH, oauthClientId: 'tsc_1', oauthClientIdForBaseUrl: localUrl })
+  it('the same API: the browser sign-in\'s refresh token is removed (it would renew THAT session on a 401), its OAuth client is kept', async () => {
+    writeConfigFile({ baseUrl: localUrl, token: 'browser-session-token-1', refreshToken: REFRESH, refreshExpiresAt: Date.now() + 1e9, oauthClientId: 'tsc_1', oauthClientIdForBaseUrl: localUrl, oauthClientRefreshCapable: true })
     const { client } = await connect()
     const res: any = await client.callTool({ name: 'set_token', arguments: { token: TOKEN, baseUrl: `${localUrl}/` } })
     await client.close()
-    expect(res.content[0].text).toBe('Token saved. You can now use all TradeStaq tools.')
-    expect(JSON.parse(fs.readFileSync(configFile(), 'utf-8'))).toMatchObject({ token: TOKEN, refreshToken: REFRESH, oauthClientId: 'tsc_1' })
+    expect(res.content[0].text).toBe('Token saved. You can now use all TradeStaq tools. It replaces the earlier browser sign-in, whose refresh token was removed.')
+    const file = JSON.parse(fs.readFileSync(configFile(), 'utf-8'))
+    expect(file).toMatchObject({ token: TOKEN, oauthClientId: 'tsc_1', oauthClientIdForBaseUrl: localUrl, oauthClientRefreshCapable: true })
+    expect(file).not.toHaveProperty('refreshToken')
+    expect(file).not.toHaveProperty('refreshExpiresAt')
+  })
+
+  it('a 401 for the new token is not "recovered" by renewing the replaced browser session', async () => {
+    writeConfigFile({ baseUrl: localUrl, token: 'browser-session-token-1', refreshToken: REFRESH, oauthClientId: 'tsc_1', oauthClientIdForBaseUrl: localUrl })
+    const { client, config } = await connect()
+    await client.callTool({ name: 'set_token', arguments: { token: TOKEN } })
+    await client.close()
+    expect(config.loadConfig().refreshToken).toBeUndefined()
+  })
+
+  it.each([
+    ['the apex in capitals', 'HTTPS://TRADESTAQ.COM'],
+    ['mixed case', 'https://TradeStaq.com/'],
+    ['www in capitals', 'HTTPS://WWW.TRADESTAQ.COM'],
+  ])('stores %s as https://www.tradestaq.com (the checked origin, not the string given)', async (_name, baseUrl) => {
+    const { client } = await connect()
+    const res: any = await client.callTool({ name: 'set_token', arguments: { token: TOKEN, baseUrl } })
+    await client.close()
+    expect(res.isError).toBeFalsy()
+    expect(JSON.parse(fs.readFileSync(configFile(), 'utf-8')).baseUrl).toBe('https://www.tradestaq.com')
+  })
+
+  it.each([
+    ['a line break', 'abc\ndef-token-value'],
+    ['a space', 'abc def-token-value'],
+    ['a NUL', 'abc\u0000def-token-value'],
+  ])('refuses a token with %s, without repeating it', async (_name, token) => {
+    const { client } = await connect()
+    const res: any = await client.callTool({ name: 'set_token', arguments: { token } })
+    await client.close()
+    expect(res.isError).toBe(true)
+    expect(res.content[0].text).not.toContain('def-token-value')
+    expect(fs.existsSync(configFile())).toBe(false)
+  })
+
+  it('a baseUrl that differs from TRADESTAQ_BASE_URL (which takes precedence) is refused', async () => {
+    process.env.TRADESTAQ_BASE_URL = 'https://www.tradestaq.com'
+    const { client } = await connect()
+    const res: any = await client.callTool({ name: 'set_token', arguments: { token: TOKEN, baseUrl: localUrl } })
+    const same: any = await client.callTool({ name: 'set_token', arguments: { token: TOKEN, baseUrl: 'https://tradestaq.com/' } })
+    await client.close()
+    expect(res.isError).toBe(true)
+    expect(res.content[0].text).toContain('TRADESTAQ_BASE_URL is set')
+    expect(same.isError).toBeFalsy()
+  })
+
+  it('a very long baseUrl is refused by the schema, quickly', async () => {
+    const { client } = await connect()
+    const started = Date.now()
+    const res: any = await client.callTool({ name: 'set_token', arguments: { token: TOKEN, baseUrl: `${'/ '.repeat(40_000)}x` } })
+    await client.close()
+    expect(res.isError).toBe(true)
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(fs.existsSync(configFile())).toBe(false)
   })
 })
 

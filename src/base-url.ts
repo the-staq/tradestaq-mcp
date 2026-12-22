@@ -6,11 +6,12 @@
 // it is checked against an allowlist where the credential is SENT, not only where the URL is set:
 // a config file edited by hand, or written by an older version, is refused just the same.
 //
-// Allowed: the official TradeStaq API, https://www.tradestaq.com (the apex https://tradestaq.com is
-// stored as www, see normalizeBaseUrl). For local development only, http(s)://localhost or
+// Allowed: the official TradeStaq API, https://www.tradestaq.com (the apex https://tradestaq.com,
+// in any letter case, is read as www). For local development only, http(s)://localhost or
 // http(s)://127.0.0.1 on any port, and only while TRADESTAQ_ALLOW_DEV_BASE_URL=1 is set in the
-// server's environment: a tool argument can never add a host. Nothing else: no other scheme, port,
-// host, path, query, fragment or user info.
+// server's environment: a tool argument can never add a host. The value must reduce to exactly
+// one of these origins once parsed (surrounding whitespace and trailing "/" are ignored): any
+// other scheme, host or port, and any path, query, fragment or user info, is refused.
 
 export const OFFICIAL_API_ORIGINS: readonly string[] = ['https://www.tradestaq.com', 'https://tradestaq.com']
 export const DEFAULT_BASE_URL = 'https://www.tradestaq.com'
@@ -31,7 +32,17 @@ const DEV_HOSTS = new Set(['localhost', '127.0.0.1'])
 // redirect, which requests do not follow. The result can be empty (e.g. only spaces); callers
 // treat an empty base URL as none given (see baseUrlFrom in config.ts).
 export function normalizeBaseUrl(url: string): string {
-  return url.trim().replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com').replace(/[\s/]+$/u, '')
+  return trimTrailing(url.trim().replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com'))
+}
+
+/**
+ * `s` without its trailing run of whitespace and "/". A loop, not a regex: /[\s/]+$/ backtracks
+ * quadratically on a long run of "/ " that does not reach the end (seconds for 80 KB).
+ */
+function trimTrailing(s: string): string {
+  let end = s.length
+  while (end > 0 && (s[end - 1] === '/' || /\s/u.test(s[end - 1]))) end--
+  return s.slice(0, end)
 }
 
 /** Whether TRADESTAQ_ALLOW_DEV_BASE_URL=1 is set (read on every call, never cached). */
@@ -41,9 +52,9 @@ export function devBaseUrlAllowed(): boolean {
 
 function parse(baseUrl: unknown): URL | undefined {
   if (typeof baseUrl !== 'string') return undefined
-  // Only surrounding whitespace and trailing "/" are forgiven; the apex is not mapped here, so an
-  // apex value is sent to the apex as given (it is allowed, and the config never holds one).
-  const value = baseUrl.trim().replace(/[\s/]+$/u, '')
+  // Surrounding whitespace and trailing "/" are forgiven (and whatever the URL parser itself
+  // drops, e.g. tabs); the result must still reduce to exactly an allowed origin.
+  const value = trimTrailing(baseUrl.trim())
   try {
     return new URL(value)
   } catch {
@@ -52,29 +63,41 @@ function parse(baseUrl: unknown): URL | undefined {
 }
 
 /**
- * The origin a credential may be sent to for `baseUrl` (e.g. "https://www.tradestaq.com"), or
- * undefined when `baseUrl` is not allowed. Requests are built from this origin, never from the
- * raw string.
+ * The origin a credential may be sent to for `baseUrl`, or undefined when `baseUrl` is not
+ * allowed. Both official origins give https://www.tradestaq.com (the apex only redirects there,
+ * and a redirect is never followed), in any letter case. Requests are built from this origin,
+ * never from the raw string, and set_token stores it.
  */
 export function trustedApiOrigin(baseUrl: unknown): string | undefined {
   const url = parse(baseUrl)
   if (!url) return undefined
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/') return undefined
-  if (url.protocol === 'https:' && OFFICIAL_API_ORIGINS.includes(url.origin)) return url.origin
+  if (url.protocol === 'https:' && OFFICIAL_API_ORIGINS.includes(url.origin)) return DEFAULT_BASE_URL
   if (devBaseUrlAllowed() && (url.protocol === 'http:' || url.protocol === 'https:') && DEV_HOSTS.has(url.hostname)) {
     return url.origin
   }
   return undefined
 }
 
-/** The same API for credentials: the apex and www are one server. */
+/** Both allowed, and the same API (the apex and www are one). */
 export function sameApiOrigin(a: unknown, b: unknown): boolean {
-  const canonical = (v: unknown) => {
-    const origin = trustedApiOrigin(v)
-    return origin === 'https://tradestaq.com' ? 'https://www.tradestaq.com' : origin
-  }
-  const ca = canonical(a)
-  return ca !== undefined && ca === canonical(b)
+  const origin = trustedApiOrigin(a)
+  return origin !== undefined && origin === trustedApiOrigin(b)
+}
+
+/** The longest token set_token and api() accept (TradeStaq tokens are far shorter). */
+export const MAX_TOKEN_LENGTH = 8192
+
+/**
+ * Why `token` cannot be sent as a bearer token, or undefined when it can: it must be printable
+ * ASCII with no space (what fetch accepts in a header, and what TradeStaq tokens are made of).
+ * Checked before it goes into a header, so fetch never throws an "invalid header value" error
+ * that quotes it. Never names the token.
+ */
+export function unusableTokenReason(token: string): string | undefined {
+  if (!/^[\x21-\x7e]+$/.test(token)) return 'it contains spaces, line breaks or other characters a token cannot have'
+  if (token.length > MAX_TOKEN_LENGTH) return `it is longer than ${MAX_TOKEN_LENGTH} characters`
+  return undefined
 }
 
 /**
