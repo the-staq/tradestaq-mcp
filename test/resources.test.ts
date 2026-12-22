@@ -84,6 +84,12 @@ describe('tradestaq://portfolio', () => {
     const p = await readResource('portfolio')
     expect(p).toMatchObject({ totalBalance: 1234.5, activeBots: 1, positions: [], positionsError: 'positions timed out' })
   })
+
+  it('a failed bots read is reported, not shown as 0 active bots', async () => {
+    route({ '/api/bots': new Error('The TradeStaq API refused the stored sign-in (HTTP 401)') })
+    const p = await readResource('portfolio')
+    expect(p).toEqual({ error: 'The TradeStaq API refused the stored sign-in (HTTP 401)' })
+  })
 })
 
 describe('tradestaq://bots', () => {

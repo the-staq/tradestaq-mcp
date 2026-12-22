@@ -230,8 +230,11 @@ async function refreshTokenIfNeeded(): Promise<void> {
     return
   }
 
-  // Legacy path: Payload session tokens (email/password login), no OAuth refresh
-  // token. Refresh via Payload's endpoint when expiring within 1 hour.
+  // Legacy path: a token with no OAuth refresh token (one stored by set_token, or by the
+  // email/password login tool older versions had). Tries Payload's refresh endpoint when
+  // expiring within 1 hour. Best effort, and probably dead: the server mounts Payload's REST
+  // API under /api/payload/, so /api/users/refresh-token, like the /api/users/login the
+  // removed login tool used, most likely answers 404 (then the token is used as it is).
   if (!config.tokenExpiresAt) return
   const oneHour = 60 * 60 * 1000
   if (config.tokenExpiresAt - Date.now() > oneHour) return
@@ -260,6 +263,28 @@ async function refreshTokenIfNeeded(): Promise<void> {
     // If refresh fails, continue with existing token — it might still work
   } catch {
     // Silently continue — token refresh is best-effort
+  }
+}
+
+/**
+ * stdio, after the server refused `refused` for good (a 401 without a code of its own, after
+ * the one renewal attempt): remove it when it cannot be renewed, i.e. no refresh token is
+ * stored (a set_token token, or one from the email/password tool older versions had).
+ * Otherwise `authenticate` would answer "Already authenticated" for a token the server refuses.
+ * Only while the file still holds that token: a sign-in meanwhile stands. With a refresh token
+ * nothing is removed here: a refused refresh already cleared the pair (oauthRefreshOnce), and
+ * any other failure (network, the lock) leaves it for the next call to renew.
+ */
+async function forgetRefusedToken(refused: string): Promise<void> {
+  try {
+    await withConfigLock(async () => {
+      const c = reloadConfig()
+      if (c.token === refused && !c.refreshToken) {
+        saveConfig({ ...c, token: undefined, tokenExpiresAt: undefined })
+      }
+    })
+  } catch {
+    // No lock in time, or the file can't be written: leave it as it is.
   }
 }
 
@@ -339,7 +364,7 @@ export async function api<T = unknown>(
   if (!token) {
     throw new ApiError(401, 'AUTH_EXPIRED', store
       ? 'Not authenticated. This hosted TradeStaq MCP server expects a bearer token from your client connector — authorize the TradeStaq connector (OAuth) so it attaches one per request.'
-      : 'Not authenticated. Run the authenticate tool first.')
+      : 'Not authenticated. Sign in with `authenticate` (browser sign-in) or `set_token` (an access token you already hold), then try again.')
   }
 
   const url = `${config.baseUrl}${path}`
@@ -412,7 +437,23 @@ export async function api<T = unknown>(
         // The machine-readable code: `error.code` (nested envelope) or a top-level `code`
         // (e.g. the Strategy Lab basket 400s). It reaches the agent's context, so only a
         // short identifier is accepted; anything else falls back to HTTP_<status>.
-        const code = (parseOk ? [data?.error?.code, data?.code].find(isSafeErrorCode) : undefined) ?? `HTTP_${res.status}`
+        const serverCode = parseOk ? [data?.error?.code, data?.code].find(isSafeErrorCode) : undefined
+
+        // A 401 without a code of its own means the sign-in was refused: no token, or one
+        // that is expired or revoked (GET /api/bots and /api/exchanges answer
+        // {message:'Unauthorized'} rather than an empty list). Reported as AUTH_EXPIRED, the
+        // code a missing token gets above, so the agent knows to sign in again instead of
+        // reading it as an ordinary failure. Status stays 401, so the one refresh-and-resend
+        // below still runs first. A 401 that names its own code keeps it: e.g. the exchange
+        // markets route's `auth_error` is the EXCHANGE's API key being refused, not this sign-in.
+        if (res.status === 401 && !serverCode) {
+          throw new ApiError(401, 'AUTH_EXPIRED', store
+            ? 'The TradeStaq API refused this request\'s bearer token (HTTP 401): it is missing, expired or revoked. Re-authorize the TradeStaq connector in your MCP client (OAuth) so it attaches a fresh token.'
+            : 'The TradeStaq API refused the stored sign-in (HTTP 401): it is expired or revoked. Sign in again with `authenticate` (browser sign-in) or `set_token` (an access token you already hold), then try again.',
+            false)
+        }
+
+        const code = serverCode ?? `HTTP_${res.status}`
         const message = parseOk
           ? (data?.error?.message ?? data?.error ?? data?.message ?? `API returned ${res.status}`)
           : `API returned ${res.status} with a non-JSON response`
@@ -438,8 +479,10 @@ export async function api<T = unknown>(
       // already have rotated the pair: then the file holds a newer access token,
       // used as it is. Otherwise try ONE rotation (under the lock, which re-reads
       // the file again), then retry with the new token. Bounded by recovered401
-      // so a persistently-rejected token can't loop.
-      if (apiErr.status === 401 && !store && !recovered401) {
+      // so a persistently-rejected token can't loop. Only for a refused sign-in
+      // (AUTH_EXPIRED): a 401 with its own code (an exchange API key refused) says
+      // nothing about the TradeStaq token, so it is not renewed for one.
+      if (apiErr.code === 'AUTH_EXPIRED' && !store && !recovered401) {
         recovered401 = true
         const onDisk = reloadConfig()
         if (hasFreshAccessToken(onDisk, token)) {
@@ -460,6 +503,7 @@ export async function api<T = unknown>(
         lastErr = apiErr
         continue
       }
+      if (apiErr.code === 'AUTH_EXPIRED' && !store) await forgetRefusedToken(token)
       throw apiErr
     } finally {
       clearTimeout(timer)

@@ -200,19 +200,6 @@ function authTool(name: string) {
 }
 
 describe('sign-in requests and redirects', () => {
-  it.each(CASES)('login: a $status redirect ($name) is refused, not followed', async ({ status, location, host }) => {
-    state.current = { baseUrl: origin.url }
-    redirectEverything(status, location())
-    const result = await authTool('login')({ email: 'owner@example.com', password: 'not-a-real-password' })
-    expect(result.isError).toBe(true)
-    const text: string = result.content[0].text
-    expect(text.startsWith('Login failed: The TradeStaq API answered with a redirect')).toBe(true)
-    expectRedirectMessage(text, status, host())
-    expect(origin.requests).toEqual([{ method: 'POST', url: '/api/users/login' }])
-    expect(elsewhere.requests).toEqual([])
-    expect(saved.count).toBe(0)
-  })
-
   it.each(CASES)('authenticate, client registration: a $status redirect ($name) is refused, not followed', async ({ status, location, host }) => {
     state.current = { baseUrl: origin.url }
     redirectEverything(status, location())

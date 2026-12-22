@@ -29,7 +29,7 @@ vi.mock('../src/config.js', () => ({
 }))
 vi.stubGlobal('fetch', mockFetch)
 
-import { hasUsableToken } from '../src/api.js'
+import { api, hasUsableToken } from '../src/api.js'
 import { requestContext } from '../src/request-context.js'
 import { registerAuthTools } from '../src/tools/auth.js'
 import { registerResources } from '../src/resources/index.js'
@@ -119,6 +119,83 @@ describe('check_auth', () => {
     mockFetch.mockResolvedValueOnce(json({ error: 'invalid_grant' }, 400))
     const res = await handlerOf(registerAuthTools, 'tool', 'check_auth')({})
     expect(res.content[0].text).toMatch(/^Not authenticated\. Use `authenticate`/)
+  })
+})
+
+describe('check_auth when the server refuses the token', () => {
+  it('stdio: removes it and points to authenticate or set_token', async () => {
+    state.current = { baseUrl: 'https://www.tradestaq.com', token: 'set-token-value-xyz', tokenExpiresAt: Date.now() + 7 * 24 * 3600e3 }
+    mockFetch.mockResolvedValue(json({ message: 'Unauthorized' }, 401))
+    const res = await handlerOf(registerAuthTools, 'tool', 'check_auth')({})
+    const text: string = res.content[0].text
+    expect(res.isError).toBe(true)
+    expect(text).toContain('`authenticate`')
+    expect(text).toContain('`set_token`')
+    expect(text).not.toMatch(/\blogin\b/i)
+    expect(state.current.token).toBeUndefined()
+  })
+
+  it('hosted: points to the connector, not to the local-only tools, and leaves the file alone', async () => {
+    state.current = { baseUrl: 'https://www.tradestaq.com', token: 'file-token-of-the-server', tokenExpiresAt: Date.now() + 3600e3 }
+    mockFetch.mockResolvedValue(json({ message: 'Unauthorized' }, 401))
+    const res = await requestContext.run({ token: 'dead-bearer' }, () => handlerOf(registerAuthTools, 'tool', 'check_auth')({}))
+    const text: string = res.content[0].text
+    expect(res.isError).toBe(true)
+    expect(text).toContain('connector')
+    expect(text).not.toContain('authenticate`')
+    expect(text).not.toContain('set_token')
+    expect(state.current.token).toBe('file-token-of-the-server')
+  })
+})
+
+describe('a token the API refuses (HTTP 401)', () => {
+  it('without a refresh token (set_token): removed, so authenticate does not answer "Already authenticated"', async () => {
+    state.current = { baseUrl: 'https://www.tradestaq.com', token: 'set-token-value-xyz', tokenExpiresAt: Date.now() + 7 * 24 * 3600e3 }
+    expect(await hasUsableToken()).toBe(true)
+    mockFetch.mockResolvedValue(json({ message: 'Unauthorized' }, 401))
+    await expect(api('/api/bots')).rejects.toMatchObject({ status: 401, code: 'AUTH_EXPIRED' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(state.current.token).toBeUndefined()
+    expect(state.current.baseUrl).toBe('https://www.tradestaq.com')
+    // What authenticate checks before it starts the browser flow.
+    expect(await hasUsableToken()).toBe(false)
+  })
+
+  it('a sign-in stored meanwhile is not removed', async () => {
+    // A week left, so the legacy refresh (last hour only) sends nothing first.
+    state.current = { baseUrl: 'https://www.tradestaq.com', token: 'set-token-value-xyz', tokenExpiresAt: Date.now() + 7 * 24 * 3600e3 }
+    // Another process stores a new token while each request is in flight. After the first 401
+    // the call resends once with the token now in the file (B); that one is refused too, but by
+    // then the file holds C, which is not the refused token and stays.
+    mockFetch
+      .mockImplementationOnce(async () => {
+        state.current = { ...state.current, token: 'sign-in-token-b-abc', tokenExpiresAt: Date.now() + 3600e3 }
+        return json({ message: 'Unauthorized' }, 401)
+      })
+      .mockImplementationOnce(async () => {
+        state.current = { ...state.current, token: 'sign-in-token-c-abc', tokenExpiresAt: Date.now() + 3600e3 }
+        return json({ message: 'Unauthorized' }, 401)
+      })
+    await expect(api('/api/bots')).rejects.toMatchObject({ code: 'AUTH_EXPIRED' })
+    expect(mockFetch.mock.calls[1][1].headers.Authorization).toBe('Bearer sign-in-token-b-abc')
+    expect(state.current.token).toBe('sign-in-token-c-abc')
+  })
+
+  it('with a refresh token whose renewal failed for a network error: kept for the next call to renew', async () => {
+    state.current = { ...state.current, token: 'live-looking-access', tokenExpiresAt: Date.now() + 3600e3 }
+    mockFetch
+      .mockResolvedValueOnce(json({ message: 'Unauthorized' }, 401))
+      .mockRejectedValueOnce(new Error('ECONNRESET'))
+    await expect(api('/api/bots')).rejects.toMatchObject({ code: 'AUTH_EXPIRED' })
+    expect(state.current).toMatchObject({ token: 'live-looking-access', refreshToken: 'tsr_valid' })
+  })
+
+  it('a 401 with its own code (exchange API key refused) is not a sign-in failure: no renewal, nothing removed', async () => {
+    state.current = { ...state.current, token: 'live-looking-access', tokenExpiresAt: Date.now() + 3600e3 }
+    mockFetch.mockResolvedValue(json({ message: 'API key invalid or expired', code: 'auth_error' }, 401))
+    await expect(api('/api/exchanges/6b0700000000000000000001/markets')).rejects.toMatchObject({ status: 401, code: 'auth_error' })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(state.current).toMatchObject({ token: 'live-looking-access', refreshToken: 'tsr_valid' })
   })
 })
 

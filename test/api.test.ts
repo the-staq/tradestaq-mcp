@@ -1,20 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockLoadConfig, mockFetch } = vi.hoisted(() => ({
+const { mockLoadConfig, mockSaveConfig, mockFetch } = vi.hoisted(() => ({
   mockLoadConfig: vi.fn(),
+  mockSaveConfig: vi.fn(),
   mockFetch: vi.fn(),
 }))
 
 vi.mock('../src/config.js', () => ({
   loadConfig: mockLoadConfig,
   reloadConfig: mockLoadConfig,
+  saveConfig: mockSaveConfig,
   withConfigLock: (fn: () => Promise<unknown>) => fn(),
 }))
 
 vi.stubGlobal('fetch', mockFetch)
 
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { api, ApiError } from '../src/api.js'
 import { requestContext } from '../src/request-context.js'
+import { registerPortfolioTools } from '../src/tools/portfolio.js'
+import { registerMarketTools } from '../src/tools/market.js'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -410,6 +415,104 @@ describe('api request-context (hosted per-request token)', () => {
     expect(thrown).toBeInstanceOf(ApiError)
     expect(thrown).toMatchObject({ code: 'AUTH_EXPIRED', status: 401 })
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+})
+
+// The server answers 401 on GET /api/bots and GET /api/exchanges when the sign-in is missing,
+// expired or revoked (it used to answer an empty list). Bodies as mfanya-client sends them.
+describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
+  const unauthorized = (body: unknown = { message: 'Unauthorized' }) => ({ ok: false, status: 401, json: async () => body })
+
+  function tool(register: (s: McpServer) => void, name: string) {
+    const server = new McpServer({ name: 't', version: '0' }, { capabilities: {} })
+    const spy = vi.spyOn(server, 'tool')
+    register(server)
+    const call = spy.mock.calls.find((c) => c[0] === name)
+    spy.mockRestore()
+    if (!call) throw new Error(`tool ${name} was not registered`)
+    return call[call.length - 1] as unknown as (args: unknown) => Promise<any>
+  }
+
+  it.each([
+    ['/api/bots', { message: 'Unauthorized' }],
+    ['/api/exchanges', { message: 'Unauthorized' }],
+    ['/api/v1/portfolio', { error: 'Unauthorized' }],
+  ])('GET %s answered 401 %j', async (path, body) => {
+    mockFetch.mockResolvedValue(unauthorized(body))
+    const err = await api(path).catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 401, code: 'AUTH_EXPIRED', retryable: false })
+    // Points to the two ways in, never to a login tool.
+    expect(err.message).toContain('`authenticate`')
+    expect(err.message).toContain('`set_token`')
+    expect(err.message).not.toMatch(/\blogin\b/i)
+    // No refresh token stored: nothing to renew, so one request and no resend. The refused
+    // token is removed, so authenticate does not answer "Already authenticated" for it.
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockSaveConfig).toHaveBeenCalledTimes(1)
+    expect(mockSaveConfig.mock.calls[0][0]).toMatchObject({ baseUrl: 'https://tradestaq.com', token: undefined, tokenExpiresAt: undefined })
+  })
+
+  it('a 401 with a non-JSON body is AUTH_EXPIRED too', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 401, json: async () => { throw new SyntaxError('Unexpected token <') } })
+    await expect(api('/api/bots')).rejects.toMatchObject({ status: 401, code: 'AUTH_EXPIRED' })
+  })
+
+  it('hosted: points to the client connector, not to the local-only tools', async () => {
+    mockFetch.mockResolvedValue(unauthorized())
+    const err = await requestContext.run({ token: 'dead-bearer' }, () => api('/api/bots').catch((e) => e))
+    expect(err).toMatchObject({ status: 401, code: 'AUTH_EXPIRED' })
+    expect(err.message).toContain('connector')
+    expect(err.message).not.toContain('set_token')
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    // The shared file token is never touched in hosted mode.
+    expect(mockSaveConfig).not.toHaveBeenCalled()
+  })
+
+  it('a 401 that names its own code keeps it (the exchange markets route: the exchange API key was refused)', async () => {
+    mockFetch.mockResolvedValue(unauthorized({ message: 'API key invalid or expired', code: 'auth_error' }))
+    await expect(api('/api/exchanges/6b0700000000000000000001/markets')).rejects.toMatchObject({
+      status: 401, code: 'auth_error', message: 'API key invalid or expired',
+    })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockSaveConfig).not.toHaveBeenCalled()
+  })
+
+  it('the missing-token error points to authenticate and set_token as well', async () => {
+    mockLoadConfig.mockReturnValue({ baseUrl: 'https://tradestaq.com' })
+    const err = await api('/api/bots').catch((e) => e)
+    expect(err).toMatchObject({ status: 401, code: 'AUTH_EXPIRED' })
+    expect(err.message).toContain('`authenticate`')
+    expect(err.message).toContain('`set_token`')
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('get_portfolio reports AUTH_EXPIRED when GET /api/bots answers 401, not an empty portfolio', async () => {
+    mockFetch.mockImplementation(async (url: string) => url.endsWith('/api/v1/portfolio')
+      ? { ok: true, status: 200, json: async () => ({ total: 100, change24h: 0, exchanges: [] }) }
+      : unauthorized())
+    const result = await tool(registerPortfolioTools, 'get_portfolio')({})
+    expect(mockFetch.mock.calls.map((c) => c[0])).toContain('https://tradestaq.com/api/bots')
+    expect(result.isError).toBe(true)
+    const body = JSON.parse(result.content[0].text)
+    expect(body.error).toMatchObject({ code: 'AUTH_EXPIRED', retryable: false })
+    expect(body).not.toHaveProperty('activeBots')
+  })
+
+  it('list_exchanges reports AUTH_EXPIRED when GET /api/exchanges answers 401, not "No exchanges connected"', async () => {
+    mockFetch.mockResolvedValue(unauthorized())
+    const result = await tool(registerMarketTools, 'list_exchanges')({})
+    expect(result.isError).toBe(true)
+    expect(JSON.parse(result.content[0].text).error).toMatchObject({ code: 'AUTH_EXPIRED' })
+  })
+
+  it('get_candles without an exchange reports AUTH_EXPIRED instead of falling back to the public feed', async () => {
+    mockFetch.mockResolvedValue(unauthorized())
+    const result = await tool(registerMarketTools, 'get_candles')({ symbol: 'BTC/USDT', timeframe: '1h', limit: 2 })
+    expect(result.isError).toBe(true)
+    expect(JSON.parse(result.content[0].text).error).toMatchObject({ code: 'AUTH_EXPIRED' })
+    // Stopped at /api/exchanges: no candles request with the refused token.
+    expect(mockFetch.mock.calls.map((c) => c[0])).toEqual(['https://tradestaq.com/api/exchanges'])
   })
 })
 

@@ -3,7 +3,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { registerPortfolioTools } from '../src/tools/portfolio.js'
 
 const { mockApi } = vi.hoisted(() => ({ mockApi: vi.fn() }))
-vi.mock('../src/api.js', () => ({ api: mockApi }))
+vi.mock('../src/api.js', async (orig) => ({ ...(await orig<typeof import('../src/api.js')>()), api: mockApi }))
+
+import { ApiError } from '../src/api.js'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -100,15 +102,31 @@ describe('get_portfolio', () => {
     })
   })
 
-  it('still reports balance if the bots call fails', async () => {
-    mockApi
-      .mockResolvedValueOnce({ total: 100, change24h: 0, exchanges: [] })
-      .mockRejectedValueOnce(new Error('boom'))
+  it('reports AUTH_EXPIRED when the bots read is refused, never a portfolio with 0 active bots', async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/portfolio') return { total: 100, change24h: 0, exchanges: [] }
+      throw new ApiError(401, 'AUTH_EXPIRED', 'The TradeStaq API refused the stored sign-in (HTTP 401).')
+    })
 
-    const handler = getToolHandler('get_portfolio')
-    const result = await handler({})
+    const result = await getToolHandler('get_portfolio')({})
+
+    expect(mockApi).toHaveBeenCalledWith('/api/bots')
+    expect(result.isError).toBe(true)
     const body = await jsonOf(result)
-    expect(body.totalBalance).toBe(100)
-    expect(body.activeBots).toBe(0)
+    expect(body.error).toMatchObject({ code: 'AUTH_EXPIRED', retryable: false })
+    expect(body).not.toHaveProperty('totalBalance')
+    expect(body).not.toHaveProperty('activeBots')
+  })
+
+  it('reports any other failed bots read too, instead of counting it as no bots', async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/portfolio') return { total: 100, change24h: 0, exchanges: [] }
+      throw new ApiError(503, 'HTTP_503', 'API returned 503', true)
+    })
+
+    const result = await getToolHandler('get_portfolio')({})
+
+    expect(result.isError).toBe(true)
+    expect((await jsonOf(result)).error).toMatchObject({ code: 'HTTP_503', retryable: true })
   })
 })

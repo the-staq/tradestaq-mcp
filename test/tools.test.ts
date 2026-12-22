@@ -9,6 +9,10 @@ import { registerBotTools } from '../src/tools/bot.js'
 import { registerTradeTools } from '../src/tools/trades.js'
 import { registerCopyTradingTools } from '../src/tools/copy-trading.js'
 import { registerAdvisorTools } from '../src/tools/advisor.js'
+import { createServer as createFullServer } from '../src/server.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -65,5 +69,46 @@ describe('tool registration', () => {
   it('registerAdvisorTools registers without error', () => {
     const server = createServer()
     expect(() => registerAdvisorTools(server)).not.toThrow()
+  })
+})
+
+// Every tool the server registers. The README and the package.json description state this count.
+describe('the full tool set', () => {
+  // The server exactly as src/index.ts builds it, so a tool file added there is counted here.
+  function registeredToolNames(transport: 'http' | 'stdio'): string[] {
+    const spy = vi.spyOn(McpServer.prototype, 'tool')
+    try {
+      createFullServer(transport, '0.0.0-test')
+      return spy.mock.calls.map((c) => c[0] as string)
+    } finally {
+      spy.mockRestore()
+    }
+  }
+
+  it.each(['stdio', 'http'] as const)('%s: 55 tools, each registered once', (transport) => {
+    const names = registeredToolNames(transport)
+    expect(names).toHaveLength(55)
+    expect(new Set(names).size).toBe(55)
+  })
+
+  it('has no login tool: the ways in are authenticate and set_token', () => {
+    const names = registeredToolNames('stdio')
+    expect(names).not.toContain('login')
+    expect(names).toEqual(expect.arrayContaining(['authenticate', 'set_token', 'check_auth', 'logout']))
+  })
+
+  it('the README and package.json state the same count', () => {
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+    const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf-8')
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8'))
+    const count = registeredToolNames('stdio').length
+    // Every count the text states ("55 tools", "55 AI-powered trading tools"), not just one of them.
+    const stated = (text: string) => [...text.matchAll(/\b(\d+) (?:[A-Za-z-]+ ){0,3}tools\b/g)].map((m) => Number(m[1]))
+    expect(stated(readme).length).toBeGreaterThan(0)
+    expect(stated(readme).every((n) => n === count)).toBe(true)
+    expect(stated(pkg.description)).toEqual([count])
+    // One table row per tool, and no row for a tool that does not exist.
+    const rows = [...readme.matchAll(/^\| `([a-z_]+)` \|/gm)].map((m) => m[1])
+    expect(rows.sort()).toEqual(registeredToolNames('stdio').sort())
   })
 })

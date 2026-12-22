@@ -87,6 +87,44 @@ describe('OAuth refresh (stdio)', () => {
     expect(mockFetch.mock.calls[2][1].headers.Authorization).toBe('Bearer new-access')
   })
 
+  it('a 401 whose refresh is refused is AUTH_EXPIRED, and the dead tokens are cleared', async () => {
+    state.current.tokenExpiresAt = Date.now() + 60 * 60 * 1000 // healthy → no proactive refresh
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) })
+      .mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) })
+
+    await expect(api('/api/bots')).rejects.toMatchObject({ status: 401, code: 'AUTH_EXPIRED', retryable: false })
+    expect(mockFetch.mock.calls.map((c) => c[0])).toEqual([
+      'https://www.tradestaq.com/api/bots',
+      'https://www.tradestaq.com/api/oauth/token',
+    ])
+    expect(state.current.token).toBeUndefined()
+    expect(state.current.refreshToken).toBeUndefined()
+  })
+
+  it('a 401 again after a successful refresh is AUTH_EXPIRED, with one resend only', async () => {
+    state.current.tokenExpiresAt = Date.now() + 60 * 60 * 1000
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'new-access', refresh_token: 'tsr_2', expires_in: 3600 }) })
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ message: 'Unauthorized' }) })
+
+    await expect(api('/api/exchanges')).rejects.toMatchObject({ status: 401, code: 'AUTH_EXPIRED' })
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    expect(mockFetch.mock.calls[2][1].headers.Authorization).toBe('Bearer new-access')
+    // A pair with a refresh token is not removed here; only a refused refresh clears it.
+    expect(state.current).toMatchObject({ token: 'new-access', refreshToken: 'tsr_2' })
+  })
+
+  it('a 401 with its own code (an exchange API key refused) does not renew the TradeStaq token', async () => {
+    state.current.tokenExpiresAt = Date.now() + 60 * 60 * 1000
+    mockFetch.mockResolvedValue({ ok: false, status: 401, json: async () => ({ message: 'Stored credential could not be read', code: 'credential_unreadable' }) })
+
+    await expect(api('/api/trading/price?symbol=BTC%2FUSDT')).rejects.toMatchObject({ status: 401, code: 'credential_unreadable' })
+    expect(mockFetch).toHaveBeenCalledTimes(1) // no /api/oauth/token, no resend
+    expect(state.current).toMatchObject({ token: 'old-access', refreshToken: 'tsr_refresh_1' })
+  })
+
   it('clears tokens when the refresh token is rejected (invalid_grant)', async () => {
     mockFetch.mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) })
 
