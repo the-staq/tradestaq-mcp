@@ -13,6 +13,8 @@ import { registerCopyTradingTools } from './tools/copy-trading.js'
 import { registerAdvisorTools } from './tools/advisor.js'
 import { registerPrompts } from './prompts/index.js'
 import { registerResources } from './resources/index.js'
+import { loadConfig } from './config.js'
+import { trustedApiOrigin } from './base-url.js'
 
 /** The MCP server with every tool, prompt and resource. Building it has no side effects. */
 export function createServer(transport: 'http' | 'stdio', version: string): McpServer {
@@ -37,4 +39,13 @@ export function createServer(transport: 'http' | 'stdio', version: string): McpS
   registerResources(server)
 
   return server
+}
+
+/**
+ * The authorization server the hosted server advertises (/.well-known/oauth-protected-resource):
+ * the API base URL it sends bearers to, if that is an allowed origin (base-url.ts), else
+ * undefined. Clients are sent there to sign in, so it gets the same check as a token.
+ */
+export function hostedAuthorizationServer(): string | undefined {
+  return trustedApiOrigin(loadConfig().baseUrl)
 }

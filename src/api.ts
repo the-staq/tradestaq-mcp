@@ -1,5 +1,6 @@
 import { loadConfig, reloadConfig, saveConfig, isAuthenticated, withConfigLock, type McpConfig } from './config.js'
 import { requestContext } from './request-context.js'
+import { baseUrlRefusal, sameApiOrigin, trustedApiOrigin, unusableTokenReason } from './base-url.js'
 
 export class ApiError extends Error {
   constructor(
@@ -160,6 +161,12 @@ async function oauthRefreshOnce(refusedToken?: string): Promise<boolean> {
   const config = reloadConfig()
   if (hasFreshAccessToken(config, refusedToken)) return true
   if (!config.refreshToken || !config.oauthClientId) return false
+  // The refresh token is sent only to an allowed API origin (base-url.ts), and only to the one
+  // its OAuth client was registered with: a base URL changed since (set_token's baseUrl, an
+  // environment override, a hand-edited file) never receives it. Nothing is cleared: the pair
+  // may still be good for its own server; the call then ends in AUTH_EXPIRED.
+  const origin = trustedApiOrigin(config.baseUrl)
+  if (!origin || !sameApiOrigin(config.oauthClientIdForBaseUrl, config.baseUrl)) return false
   const sentRefreshToken = config.refreshToken
   try {
     const body = new URLSearchParams({
@@ -167,7 +174,7 @@ async function oauthRefreshOnce(refusedToken?: string): Promise<boolean> {
       refresh_token: sentRefreshToken,
       client_id: config.oauthClientId,
     })
-    const res = await fetch(`${config.baseUrl}/api/oauth/token`, {
+    const res = await fetch(`${origin}/api/oauth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
@@ -230,40 +237,9 @@ async function refreshTokenIfNeeded(): Promise<void> {
     return
   }
 
-  // Legacy path: a token with no OAuth refresh token (one stored by set_token, or by the
-  // email/password login tool older versions had). Tries Payload's refresh endpoint when
-  // expiring within 1 hour. Best effort, and probably dead: the server mounts Payload's REST
-  // API under /api/payload/, so /api/users/refresh-token, like the /api/users/login the
-  // removed login tool used, most likely answers 404 (then the token is used as it is).
-  if (!config.tokenExpiresAt) return
-  const oneHour = 60 * 60 * 1000
-  if (config.tokenExpiresAt - Date.now() > oneHour) return
-
-  try {
-    const res = await fetch(`${config.baseUrl}/api/users/refresh-token`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        'Content-Type': 'application/json',
-      },
-      redirect: 'manual',
-    })
-
-    if (res.ok) {
-      const data = (await res.json()) as any
-      const newToken = data.refreshedToken || data.token || data.access_token
-      if (newToken) {
-        saveConfig({
-          ...config,
-          token: newToken,
-          tokenExpiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-        })
-      }
-    }
-    // If refresh fails, continue with existing token — it might still work
-  } catch {
-    // Silently continue — token refresh is best-effort
-  }
+  // A token without a refresh token (one stored by set_token) is sent as it is until the server
+  // refuses it. There is no other renewal: the POST /api/users/refresh-token older versions sent
+  // here went to a route the server does not have (Payload's REST API is under /api/payload/).
 }
 
 /**
@@ -313,6 +289,17 @@ function parseRetryAfter(res: Response): number | undefined {
   return Number.isFinite(secs) && secs >= 0 ? Math.min(secs * 1000, 30_000) : undefined
 }
 
+/**
+ * A fetch error message as the agent may see it: the token and anything after "Bearer" are
+ * replaced, and it is capped. fetch and undici can quote a header value in an error.
+ */
+function redactCredentials(message: unknown, token: string): string {
+  let text = typeof message === 'string' ? message : 'unknown error'
+  if (token) text = text.split(token).join('[redacted]')
+  text = text.replace(/bearer[\s\S]*/i, 'Bearer [redacted]')
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text
+}
+
 export interface ApiOptions {
   method?: string
   body?: unknown
@@ -350,6 +337,11 @@ export async function api<T = unknown>(
   if (unsafe) {
     throw new ApiError(400, 'INVALID_REQUEST_PATH', `Request not sent: the API path is malformed (${unsafe}). Check the identifiers passed to this tool.`, false)
   }
+  // The token goes only to an allowed API origin (base-url.ts), whatever the config holds: set
+  // there by set_token, an environment variable or a hand edit. Checked before the token refresh
+  // too, which sends the refresh token to the same base URL.
+  const notAllowed = (baseUrl: unknown) => new ApiError(400, 'BASE_URL_NOT_ALLOWED', `Request not sent. ${baseUrlRefusal(baseUrl)}`, false)
+  if (!trustedApiOrigin(loadConfig().baseUrl)) throw notAllowed(loadConfig().baseUrl)
   const store = requestContext.getStore()
   // Stdio mode: proactively rotate BEFORE reading the token, so an expired
   // access token is refreshed rather than sent stale. No-op when a per-request
@@ -357,6 +349,9 @@ export async function api<T = unknown>(
   if (!store) await refreshTokenIfNeeded()
 
   const config = loadConfig()
+  // Checked again on the config the token is read from (the refresh may have re-read the file).
+  const origin = trustedApiOrigin(config.baseUrl)
+  if (!origin) throw notAllowed(config.baseUrl)
   // Hosted mode (store present): use THIS request's bearer only — never fall
   // back to the shared file token, or one session would borrow another's auth.
   // Stdio mode (no store): the file token, exactly as before.
@@ -367,7 +362,9 @@ export async function api<T = unknown>(
       : 'Not authenticated. Sign in with `authenticate` (browser sign-in) or `set_token` (an access token you already hold), then try again.')
   }
 
-  const url = `${config.baseUrl}${path}`
+  // Built from the origin checked above, never the raw base URL. A redirect is never followed
+  // (redirect: 'manual' below), so the request cannot be moved to another host either.
+  const url = `${origin}${path}`
   // retry: false → one send. Its errors are never retryable (below), so the loop only goes
   // round again for the 401 refresh resend.
   const retry = options.retry !== false
@@ -385,6 +382,15 @@ export async function api<T = unknown>(
     const timer = setTimeout(() => controller.abort(), options.timeout ?? 30_000)
 
     try {
+      // A token fetch would refuse in a header (a line break, a space, a control character) is
+      // refused here instead: fetch's own "invalid header value" error quotes the whole header.
+      const unusable = unusableTokenReason(token)
+      if (unusable) {
+        throw new ApiError(401, 'AUTH_EXPIRED', store
+          ? `The bearer token of this request cannot be used (${unusable}). Re-authorize the TradeStaq connector in your MCP client.`
+          : `The stored token cannot be used (${unusable}), so nothing was sent. Sign in again with \`authenticate\` (browser sign-in) or \`set_token\`.`,
+          false)
+      }
       const res = await fetch(url, {
         method: options.method ?? 'GET',
         headers: {
@@ -472,7 +478,7 @@ export async function api<T = unknown>(
           ? err
           : (err as Error).name === 'AbortError'
             ? new ApiError(408, 'TIMEOUT', 'Request timed out', retry)
-            : new ApiError(0, 'NETWORK_ERROR', `Failed to reach TradeStaq API: ${(err as Error).message}`, retry)
+            : new ApiError(0, 'NETWORK_ERROR', `Failed to reach TradeStaq API: ${redactCredentials((err as Error)?.message, token)}`, retry)
 
       // stdio: a 401 despite the proactive refresh (token revoked, clock skew,
       // or an expiry we missed). Another process sharing the config file may
@@ -484,13 +490,15 @@ export async function api<T = unknown>(
       // nothing about the TradeStaq token, so it is not renewed for one.
       if (apiErr.code === 'AUTH_EXPIRED' && !store && !recovered401) {
         recovered401 = true
+        // A token from the file is used only while the file's base URL is still this origin.
         const onDisk = reloadConfig()
-        if (hasFreshAccessToken(onDisk, token)) {
+        if (hasFreshAccessToken(onDisk, token) && sameApiOrigin(onDisk.baseUrl, origin)) {
           token = onDisk.token!
           continue
         }
         if (onDisk.refreshToken && (await oauthRefresh(token))) {
-          const rotated = loadConfig().token
+          const after = loadConfig()
+          const rotated = sameApiOrigin(after.baseUrl, origin) ? after.token : undefined
           if (rotated && rotated !== token) {
             token = rotated
             continue

@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process'
 const { mockFetch } = vi.hoisted(() => ({ mockFetch: vi.fn() }))
 vi.stubGlobal('fetch', mockFetch)
 
-const BASE = 'https://tradestaq.test'
+const BASE = 'https://www.tradestaq.com'
 const HOUR = 3600e3
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const json = (body: unknown, status = 200) => ({

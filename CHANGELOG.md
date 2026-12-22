@@ -2,7 +2,35 @@
 
 ## [Unreleased]
 
+### Security
+- **A TradeStaq token is only ever sent to the official TradeStaq API.** `set_token` used to accept any `baseUrl`: it stored the URL and kept the stored refresh token and OAuth client. The next refresh then sent the refresh token to that host, and every API call sent the access token there. This was reported from outside.
+  - Allowed: `https://www.tradestaq.com`, and the apex `https://tradestaq.com` in any letter case, which is read and stored as www. The value must reduce to exactly that origin once parsed; another scheme, host or port, or a path, query, fragment or user info, is refused.
+  - For local development of TradeStaq only: `http(s)://localhost` and `http(s)://127.0.0.1` on any port, while `TRADESTAQ_ALLOW_DEV_BASE_URL=1` is set in the MCP server's environment. Only the exact value `1` counts, and a tool argument can never add a host.
+  - **`set_token` with any other `baseUrl` is refused** (`Token not saved. ...`): neither the token nor the URL is saved, and nothing is sent. The same applies with no `baseUrl` when the current base URL is not allowed.
+    - What `set_token` stores is the checked origin, not the string given.
+    - A `baseUrl` that differs from a set `TRADESTAQ_BASE_URL` (which takes precedence) is refused.
+    - A token with spaces, line breaks or control characters is refused, without repeating it.
+    - The stored browser sign-in's refresh token is now always removed: on a 401 it used to renew that session, possibly another account, and resend the request with it. Its OAuth client registration is kept for the same API.
+  - **The check happens where a credential is sent, not only where the URL is set.** A config file edited by hand, a value written by an older version, or `TRADESTAQ_BASE_URL` naming another host is refused the same way:
+    - API calls answer `BASE_URL_NOT_ALLOWED` (not retryable) and send nothing;
+    - the token refresh sends nothing;
+    - `authenticate` does not start;
+    - `check_auth` reports the error instead of "Authenticated";
+    - `connect_exchange` opens no page;
+    - the hosted server (`--http`) does not start, since it advertises that URL as the authorization server.
+
+    Requests are built from the checked origin, never from the raw string. The check is repeated on the config the token is read from, and after the 401 renewal.
+  - The refresh token is only sent to the API base URL its OAuth client was registered for (`oauthClientIdForBaseUrl`). After a base URL change, the call ends in `AUTH_EXPIRED` instead.
+  - Redirects were already never followed (`UNEXPECTED_REDIRECT`), so a request cannot be moved to another host either.
+  - **No credential in error texts.**
+    - A refusal names the host at most: never user info, a path, a query or a credential.
+    - A token that fetch would reject in a header is refused before the request.
+    - A network error that quotes the token or an `Authorization` value has it replaced with `[redacted]`.
+  - The `authenticate` loopback page and the tool result show a callback `error` only as an OAuth error code. Before, they repeated any text, unescaped, into the page.
+  - **Breaks:** a staging or self-hosted base URL other than localhost no longer works. Use the official API, or localhost with the variable set.
+
 ### Removed
+- The token renewal for tokens without a refresh token (e.g. from `set_token`). In the last hour of the token's assumed 7-day life, it POSTed the token to `/api/users/refresh-token` on every call. The server has no such route: Payload's REST API is under `/api/payload/`. So it always failed, and nothing is lost. Such a token is now sent as it is until the server refuses it.
 - **The `login` tool (email and password).** It posted to `/api/users/login`, a route the TradeStaq server does not have, so every call failed with HTTP 404. The ways in are `authenticate` (browser OAuth, local installs) and `set_token` (an access token you already hold); a hosted server is still signed in through the client connector. The server now has 55 tools (was 56); the README and the `package.json` description say so.
 - No tool text points to `login` any more: `check_auth`, `logout`, `set_token`, the "not authenticated" error and the hosted `authenticate` refusal (which offered `login` as a fallback, although `login` was refused on a hosted server too) now name `authenticate` or `set_token`. On a hosted server, where those two are refused, they name the client connector instead: this also fixes `check_auth`, which told a hosted user whose bearer was refused to run `authenticate`.
 

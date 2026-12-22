@@ -21,7 +21,7 @@ vi.stubGlobal('fetch', mockFetch)
 
 import { registerBotTools } from '../src/tools/bot.js'
 
-const BASE = 'https://tradestaq.com'
+const BASE = 'https://www.tradestaq.com'
 const SOL = { exchangeId: 'ex-1', exchange: 'kucoin', symbol: 'SOL/USDT', side: 'long', size: 52.81, botId: 'bot-sol', botName: 'MFRider SOL', botCount: 1 }
 const ARGS = { exchangeId: 'ex-1', symbol: 'SOL/USDT', side: 'long', percentage: 50 }
 

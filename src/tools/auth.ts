@@ -3,8 +3,9 @@ import http from 'node:http'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { loadConfig, saveConfig, clearToken, normalizeBaseUrl } from '../config.js'
-import { api, ApiError, hasUsableToken, isRedirect, redirectError } from '../api.js'
+import { api, ApiError, hasUsableToken, isRedirect, isSafeErrorCode, redirectError } from '../api.js'
 import { getRequestStore } from '../request-context.js'
+import { baseUrlRefusal, describeBaseUrl, DEV_BASE_URL_ENV, MAX_TOKEN_LENGTH, sameApiOrigin, trustedApiOrigin, unusableTokenReason } from '../base-url.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 
 interface CheckAuthResponse {
@@ -89,6 +90,11 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
         }
       }
 
+      // The sign-in runs against the configured API: the browser is sent to its authorize page
+      // and the code is exchanged there. Only an allowed API origin (base-url.ts).
+      const refused = () => ({ isError: true as const, content: [{ type: 'text' as const, text: `Sign-in not started. ${baseUrlRefusal(loadConfig().baseUrl)}` }] })
+      if (!trustedApiOrigin(loadConfig().baseUrl)) return refused()
+
       if (await hasUsableToken()) {
         // isError:true so MCP agents treat this as a branch that needs
         // follow-up rather than a success. Otherwise an LLM trying to
@@ -104,6 +110,9 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
       }
 
       const config = loadConfig()
+      // Checked again on the config the flow uses (hasUsableToken may have re-read the file).
+      const base = trustedApiOrigin(config.baseUrl)
+      if (!base) return refused()
       const codeVerifier = crypto.randomBytes(32).toString('base64url')
       const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url')
       const state = crypto.randomBytes(16).toString('hex')
@@ -126,10 +135,13 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
           const oauthError = url.searchParams.get('error')
 
           if (oauthError) {
+            // Anyone can load this local URL: the error is shown only as an OAuth error code
+            // (a short identifier), never as given, on the page or to the agent.
+            const code = isSafeErrorCode(oauthError) ? oauthError : 'unknown_error'
             res.writeHead(400, { 'Content-Type': 'text/html' })
-            res.end(`<html><body><h2>Authentication denied</h2><p>${oauthError}</p></body></html>`)
+            res.end(`<html><body><h2>Authentication denied</h2><p>${code}</p></body></html>`)
             srv.close()
-            resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth denied: ${oauthError}` }] })
+            resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth denied: ${code}` }] })
             return
           }
 
@@ -150,7 +162,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
               client_id: clientId!,
               code_verifier: codeVerifier,
             })
-            const tokenUrl = `${config.baseUrl}/api/oauth/token`
+            const tokenUrl = `${base}/api/oauth/token`
             const tokenRes = await fetch(tokenUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -228,7 +240,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
             if (cachedClientId) {
               clientId = cachedClientId
             } else {
-              const registerUrl = `${config.baseUrl}/api/oauth/register`
+              const registerUrl = `${base}/api/oauth/register`
               const regRes = await fetch(registerUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -255,7 +267,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
                       ? `HTTP ${regRes.status} with a non-JSON response body`
                       : `HTTP ${regRes.status} with an empty response body`)
                 srv.close()
-                resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth failed: OAuth client registration at ${config.baseUrl}/api/oauth/register was rejected (${detail}).` }] })
+                resolve({ isError: true, content: [{ type: 'text' as const, text: `Auth failed: OAuth client registration at ${base}/api/oauth/register was rejected (${detail}).` }] })
                 return
               }
               clientId = regData.client_id
@@ -269,7 +281,7 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
             }
 
             // RFC 6749 §3.1 — redirect-based authorization entrypoint.
-            const authorizeUrl = new URL(`${config.baseUrl}/api/oauth/authorize`)
+            const authorizeUrl = new URL(`${base}/api/oauth/authorize`)
             authorizeUrl.searchParams.set('response_type', 'code')
             authorizeUrl.searchParams.set('client_id', clientId!)
             authorizeUrl.searchParams.set('redirect_uri', callbackUrl)
@@ -366,6 +378,10 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
         // "Authenticated" — the local token check says yes but the server
         // disagrees, and the server is authoritative. Clear the stale token
         // so subsequent tool calls don't keep hitting the same wall.
+        // Nothing was sent: the base URL is not an allowed API origin. Not "Authenticated".
+        if (err instanceof ApiError && err.code === 'BASE_URL_NOT_ALLOWED') {
+          return { isError: true, content: [{ type: 'text' as const, text: err.message }] }
+        }
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           if (!store) clearToken()  // never mutate the shared file token in hosted mode
           const detail = `HTTP ${err.status}${err.code === 'INSUFFICIENT_SCOPE' ? ', insufficient_scope' : ''}`
@@ -397,23 +413,51 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
     },
   )
 
-  server.tool('set_token', 'Manually store a TradeStaq JWT access token instead of logging in through the browser. Advanced / automation use only — most users should call authenticate (browser OAuth) instead. The token is saved locally to ~/.tradestaq/mcp-config.json with an assumed 7-day expiry. Use this when you already hold a valid token, e.g. in CI or a headless environment.', {
-    token: z.string().describe('A valid TradeStaq JWT access token.'),
-    baseUrl: z.string().optional().describe('Optional API base URL override for self-hosted or staging servers. Defaults to the production TradeStaq API.'),
+  server.tool('set_token', `Manually store a TradeStaq JWT access token instead of logging in through the browser. Advanced / automation use only — most users should call authenticate (browser OAuth) instead. The token is saved locally to ~/.tradestaq/mcp-config.json with an assumed 7-day expiry; it replaces the stored sign-in (a browser sign-in's refresh token is removed). Use this when you already hold a valid token, e.g. in CI or a headless environment. A token is only ever sent to the official TradeStaq API (https://www.tradestaq.com): any other baseUrl is refused and nothing is saved.`, {
+    token: z.string()
+      .max(MAX_TOKEN_LENGTH)
+      .regex(/^[\x21-\x7e]+$/, 'A token is printable ASCII with no spaces or line breaks')
+      .describe('A valid TradeStaq JWT access token (printable ASCII, no spaces or line breaks).'),
+    baseUrl: z.string().max(2048).optional().describe(`Optional API base URL. Only the official TradeStaq API is accepted: https://www.tradestaq.com (https://tradestaq.com is read as www), the default. For local development of TradeStaq itself, http://localhost or http://127.0.0.1 (any port) is accepted only while ${DEV_BASE_URL_ENV}=1 is set in this MCP server's environment. Anything else is refused: the token and the URL are not saved and nothing is sent.`),
   }, { title: 'Set Token', readOnlyHint: false, destructiveHint: false, idempotentHint: true }, async ({ token, baseUrl }) => {
     if (transport === 'http') return hostedGuard()
+    // Also checked here, for a call that reaches the handler without the schema check.
+    const unusable = unusableTokenReason(token)
+    if (unusable) return { isError: true, content: [{ type: 'text' as const, text: `Token not saved: ${unusable}.` }] }
     const config = loadConfig()
     // A baseUrl that is empty once normalized (e.g. only spaces) counts as none given: the
     // current base URL is kept.
     const newBaseUrl = baseUrl === undefined ? '' : normalizeBaseUrl(baseUrl)
+    // The base URL the token would be sent to: the one given, else the current one. Refused
+    // unless it is an allowed API origin (base-url.ts); then nothing is saved. What is stored is
+    // that checked origin, not the string given.
+    const target = newBaseUrl || config.baseUrl
+    const origin = trustedApiOrigin(target)
+    if (!origin) {
+      return { isError: true, content: [{ type: 'text' as const, text: `Token not saved. ${baseUrlRefusal(target)}` }] }
+    }
+    // TRADESTAQ_BASE_URL overrides the file: a different baseUrl would be saved but never used.
+    const envBase = normalizeBaseUrl(process.env.TRADESTAQ_BASE_URL ?? '')
+    if (newBaseUrl && envBase && trustedApiOrigin(envBase) !== origin) {
+      return { isError: true, content: [{ type: 'text' as const, text: `Token not saved: TRADESTAQ_BASE_URL is set in this MCP server's environment (${describeBaseUrl(envBase)}) and takes precedence over a baseUrl given here. Pass that base URL, or change the environment variable.` }] }
+    }
+    // This token replaces the stored sign-in. A browser sign-in's refresh token is removed: on a
+    // 401 it would otherwise renew THAT session (possibly another account) and resend the request
+    // with it. Its OAuth client registration is kept for the same API only (authenticate reuses it).
+    const droppedRefresh = !!config.refreshToken
+    const otherApi = !sameApiOrigin(config.oauthClientIdForBaseUrl, origin)
     saveConfig({
       ...config,
       token,
       tokenExpiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-      ...(newBaseUrl ? { baseUrl: newBaseUrl } : {}),
+      ...(newBaseUrl ? { baseUrl: origin } : {}),
+      refreshToken: undefined,
+      refreshExpiresAt: undefined,
+      ...(otherApi ? { oauthClientId: undefined, oauthClientIdForBaseUrl: undefined, oauthClientRefreshCapable: undefined } : {}),
     })
     const kept = baseUrl !== undefined && !newBaseUrl ? ' The baseUrl given was empty, so the API base URL was left unchanged.' : ''
-    return { content: [{ type: 'text' as const, text: `Token saved. You can now use all TradeStaq tools.${kept}` }] }
+    const dropped = droppedRefresh ? ' It replaces the earlier browser sign-in, whose refresh token was removed.' : ''
+    return { content: [{ type: 'text' as const, text: `Token saved. You can now use all TradeStaq tools.${kept}${dropped}` }] }
   })
 
   server.tool(
@@ -422,8 +466,12 @@ export function registerAuthTools(server: McpServer, transport: 'http' | 'stdio'
     {},
     async () => {
       if (transport === 'http') return hostedGuard()
-      const config = loadConfig()
-      const url = `${config.baseUrl}/dashboard/exchanges/new`
+      // The page asks for exchange API keys: only ever an allowed TradeStaq origin (base-url.ts).
+      const base = trustedApiOrigin(loadConfig().baseUrl)
+      if (!base) {
+        return { isError: true, content: [{ type: 'text' as const, text: `No page opened. ${baseUrlRefusal(loadConfig().baseUrl)}` }] }
+      }
+      const url = `${base}/dashboard/exchanges/new`
 
       try {
         const openCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open'

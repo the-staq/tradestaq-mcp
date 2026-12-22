@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockLoadConfig.mockReturnValue({
     token: 'test-token',
-    baseUrl: 'https://tradestaq.com',
+    baseUrl: 'https://www.tradestaq.com',
   })
 })
 
@@ -42,7 +42,7 @@ describe('api', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1)
 
     const [url, opts] = mockFetch.mock.calls[0]
-    expect(url).toBe('https://tradestaq.com/api/trading/price?symbol=BTC/USDT')
+    expect(url).toBe('https://www.tradestaq.com/api/trading/price?symbol=BTC/USDT')
     expect(opts.method).toBe('GET')
     expect(opts.headers.Authorization).toBe('Bearer test-token')
   })
@@ -64,7 +64,7 @@ describe('api', () => {
   })
 
   it('throws AUTH_EXPIRED when no token', async () => {
-    mockLoadConfig.mockReturnValue({ baseUrl: 'https://tradestaq.com' })
+    mockLoadConfig.mockReturnValue({ baseUrl: 'https://www.tradestaq.com' })
 
     await expect(api('/api/anything')).rejects.toThrow(ApiError)
     await expect(api('/api/anything')).rejects.toMatchObject({
@@ -450,7 +450,7 @@ describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
     // token is removed, so authenticate does not answer "Already authenticated" for it.
     expect(mockFetch).toHaveBeenCalledTimes(1)
     expect(mockSaveConfig).toHaveBeenCalledTimes(1)
-    expect(mockSaveConfig.mock.calls[0][0]).toMatchObject({ baseUrl: 'https://tradestaq.com', token: undefined, tokenExpiresAt: undefined })
+    expect(mockSaveConfig.mock.calls[0][0]).toMatchObject({ baseUrl: 'https://www.tradestaq.com', token: undefined, tokenExpiresAt: undefined })
   })
 
   it('a 401 with a non-JSON body is AUTH_EXPIRED too', async () => {
@@ -479,7 +479,7 @@ describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
   })
 
   it('the missing-token error points to authenticate and set_token as well', async () => {
-    mockLoadConfig.mockReturnValue({ baseUrl: 'https://tradestaq.com' })
+    mockLoadConfig.mockReturnValue({ baseUrl: 'https://www.tradestaq.com' })
     const err = await api('/api/bots').catch((e) => e)
     expect(err).toMatchObject({ status: 401, code: 'AUTH_EXPIRED' })
     expect(err.message).toContain('`authenticate`')
@@ -492,7 +492,7 @@ describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
       ? { ok: true, status: 200, json: async () => ({ total: 100, change24h: 0, exchanges: [] }) }
       : unauthorized())
     const result = await tool(registerPortfolioTools, 'get_portfolio')({})
-    expect(mockFetch.mock.calls.map((c) => c[0])).toContain('https://tradestaq.com/api/bots')
+    expect(mockFetch.mock.calls.map((c) => c[0])).toContain('https://www.tradestaq.com/api/bots')
     expect(result.isError).toBe(true)
     const body = JSON.parse(result.content[0].text)
     expect(body.error).toMatchObject({ code: 'AUTH_EXPIRED', retryable: false })
@@ -512,7 +512,38 @@ describe('a refused sign-in (HTTP 401) is AUTH_EXPIRED', () => {
     expect(result.isError).toBe(true)
     expect(JSON.parse(result.content[0].text).error).toMatchObject({ code: 'AUTH_EXPIRED' })
     // Stopped at /api/exchanges: no candles request with the refused token.
-    expect(mockFetch.mock.calls.map((c) => c[0])).toEqual(['https://tradestaq.com/api/exchanges'])
+    expect(mockFetch.mock.calls.map((c) => c[0])).toEqual(['https://www.tradestaq.com/api/exchanges'])
+  })
+})
+
+describe('a token never shows up in an error', () => {
+  it.each([
+    ['a line break', 'tok-part-one\ntok-part-two'],
+    ['a carriage return', 'tok-part-one\rtok-part-two'],
+    ['a space', 'tok-part-one tok-part-two'],
+    ['a NUL', 'tok-part-one\u0000tok-part-two'],
+  ])('a stored token with %s is refused before fetch, without quoting it', async (_name, token) => {
+    mockLoadConfig.mockReturnValue({ baseUrl: 'https://www.tradestaq.com', token })
+    const err: any = await api('/api/bots').catch((e) => e)
+    expect(err).toMatchObject({ code: 'AUTH_EXPIRED', retryable: false })
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(err.message).not.toContain('tok-part')
+  })
+
+  it('a fetch error that quotes the Authorization header is redacted', async () => {
+    mockLoadConfig.mockReturnValue({ baseUrl: 'https://www.tradestaq.com', token: 'secret-token-value-123' })
+    mockFetch.mockRejectedValue(new TypeError('Headers.append: "Bearer secret-token-value-123" is an invalid header value.'))
+    const err: any = await api('/api/bots').catch((e) => e)
+    expect(err.code).toBe('NETWORK_ERROR')
+    expect(err.message).not.toContain('secret-token-value-123')
+    expect(err.message).toContain('Bearer [redacted]')
+  })
+
+  it('the token is redacted wherever a fetch error repeats it', async () => {
+    mockLoadConfig.mockReturnValue({ baseUrl: 'https://www.tradestaq.com', token: 'secret-token-value-123' })
+    mockFetch.mockRejectedValue(new Error('connect failed for secret-token-value-123 at host'))
+    const err: any = await api('/api/bots').catch((e) => e)
+    expect(err.message).toBe('Failed to reach TradeStaq API: connect failed for [redacted] at host')
   })
 })
 
@@ -615,7 +646,7 @@ describe('api request path check', () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ ok: 1 }) })
     await expect(api(path)).resolves.toEqual({ ok: 1 })
     expect(mockFetch).toHaveBeenCalledTimes(1)
-    expect(mockFetch.mock.calls[0][0]).toBe(`https://tradestaq.com${path}`)
+    expect(mockFetch.mock.calls[0][0]).toBe(`https://www.tradestaq.com${path}`)
     expect(mockFetch.mock.calls[0][1].redirect).toBe('manual')
   })
 })
