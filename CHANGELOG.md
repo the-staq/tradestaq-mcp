@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Security
 - **A TradeStaq token is only ever sent to the official TradeStaq API.** `set_token` used to accept any `baseUrl`: it stored the URL and kept the stored refresh token and OAuth client. The next refresh then sent the refresh token to that host, and every API call sent the access token there. This was reported from outside.
   - Allowed: `https://www.tradestaq.com`, and the apex `https://tradestaq.com` in any letter case, which is read and stored as www. The value must reduce to exactly that origin once parsed; another scheme, host or port, or a path, query, fragment or user info, is refused.
@@ -29,20 +31,6 @@
   - The `authenticate` loopback page and the tool result show a callback `error` only as an OAuth error code. Before, they repeated any text, unescaped, into the page.
   - **Breaks:** a staging or self-hosted base URL other than localhost no longer works. Use the official API, or localhost with the variable set.
 
-### Removed
-- The token renewal for tokens without a refresh token (e.g. from `set_token`). In the last hour of the token's assumed 7-day life, it POSTed the token to `/api/users/refresh-token` on every call. The server has no such route: Payload's REST API is under `/api/payload/`. So it always failed, and nothing is lost. Such a token is now sent as it is until the server refuses it.
-- **The `login` tool (email and password).** It posted to `/api/users/login`, a route the TradeStaq server does not have, so every call failed with HTTP 404. The ways in are `authenticate` (browser OAuth, local installs) and `set_token` (an access token you already hold); a hosted server is still signed in through the client connector. The server now has 55 tools (was 56); the README and the `package.json` description say so.
-- No tool text points to `login` any more: `check_auth`, `logout`, `set_token`, the "not authenticated" error and the hosted `authenticate` refusal (which offered `login` as a fallback, although `login` was refused on a hosted server too) now name `authenticate` or `set_token`. On a hosted server, where those two are refused, they name the client connector instead: this also fixes `check_auth`, which told a hosted user whose bearer was refused to run `authenticate`.
-
-### Fixed
-- **A refused sign-in is reported as `AUTH_EXPIRED`.** The TradeStaq server now answers HTTP 401 on `GET /api/bots` and `GET /api/exchanges` when the sign-in is missing, expired or revoked (it answered an empty list before). Any 401 without a code of its own is now `AUTH_EXPIRED` (not retryable), with a message to sign in again with `authenticate` or `set_token` (hosted: re-authorize the connector); before, it was `HTTP_401` with the server's `Unauthorized`. A local install still tries one token refresh and resend first.
-  - A refused token that cannot be renewed (no refresh token stored, e.g. one from `set_token`) is then removed from `~/.tradestaq/mcp-config.json`, so `authenticate` starts a sign-in instead of answering "Already authenticated". Only while the file still holds that token; a token with a refresh token is kept (a refused refresh already clears it, and a refresh that failed for a network error is tried again on the next call). Hosted, nothing is written.
-  - A 401 that names its own code keeps it and is no longer taken for a dead TradeStaq sign-in: `auth_error` (exchange markets route) and `credential_unreadable` (`get_price`) mean the exchange's API key was refused. Before, each such answer also rotated the TradeStaq OAuth tokens and resent the request.
-- **`get_portfolio` no longer turns a failed bots read into "0 active bots".** It read a failed `GET /api/bots` as no bots, so a dead sign-in came back as a normal-looking portfolio. Any failure of that read now fails the call with its error (`AUTH_EXPIRED` for a 401); the `tradestaq://portfolio` resource reports it as its `error`.
-- `get_candles` without an `exchange` stops at a refused sign-in (`AUTH_EXPIRED`) instead of falling back to the public Binance feed, whose request would be refused too.
-
-## [0.10.0] - 2026-12-14
-
 ### Added
 - **Every money figure names its currency** (TradeStaq quote-currency program: a market's money is in its own currency, never converted to dollars). **Needs a TradeStaq server with the per-currency fields (the quote-currency release); older servers simply omit the server-sent fields and the tools fall back to the symbol.**
   - `get_trade_history`: every trade has `currency`, the unit of its `pnl` (the settle currency of a contract, the quote of a spot pair: USDT on BTC/USDT:USDT, EUR on BTC/EUR, BTC on ETH/BTC). `priceCurrency` is given only when prices are in another currency (an inverse contract). The description says never to add pnl across currencies.
@@ -55,7 +43,17 @@
 ### Changed
 - `list_bots` and `get_bot_status` rows gain a `currency` field (USDT bots now read `"currency": "USDT"`); every other value is unchanged.
 
+### Removed
+- The token renewal for tokens without a refresh token (e.g. from `set_token`). In the last hour of the token's assumed 7-day life, it POSTed the token to `/api/users/refresh-token` on every call. The server has no such route: Payload's REST API is under `/api/payload/`. So it always failed, and nothing is lost. Such a token is now sent as it is until the server refuses it.
+- **The `login` tool (email and password).** It posted to `/api/users/login`, a route the TradeStaq server does not have, so every call failed with HTTP 404. The ways in are `authenticate` (browser OAuth, local installs) and `set_token` (an access token you already hold); a hosted server is still signed in through the client connector. The server now has 55 tools (was 56); the README and the `package.json` description say so.
+- No tool text points to `login` any more: `check_auth`, `logout`, `set_token`, the "not authenticated" error and the hosted `authenticate` refusal (which offered `login` as a fallback, although `login` was refused on a hosted server too) now name `authenticate` or `set_token`. On a hosted server, where those two are refused, they name the client connector instead: this also fixes `check_auth`, which told a hosted user whose bearer was refused to run `authenticate`.
+
 ### Fixed
+- **A refused sign-in is reported as `AUTH_EXPIRED`.** The TradeStaq server now answers HTTP 401 on `GET /api/bots` and `GET /api/exchanges` when the sign-in is missing, expired or revoked (it answered an empty list before). Any 401 without a code of its own is now `AUTH_EXPIRED` (not retryable), with a message to sign in again with `authenticate` or `set_token` (hosted: re-authorize the connector); before, it was `HTTP_401` with the server's `Unauthorized`. A local install still tries one token refresh and resend first.
+  - A refused token that cannot be renewed (no refresh token stored, e.g. one from `set_token`) is then removed from `~/.tradestaq/mcp-config.json`, so `authenticate` starts a sign-in instead of answering "Already authenticated". Only while the file still holds that token; a token with a refresh token is kept (a refused refresh already clears it, and a refresh that failed for a network error is tried again on the next call). Hosted, nothing is written.
+  - A 401 that names its own code keeps it and is no longer taken for a dead TradeStaq sign-in: `auth_error` (exchange markets route) and `credential_unreadable` (`get_price`) mean the exchange's API key was refused. Before, each such answer also rotated the TradeStaq OAuth tokens and resent the request.
+- **`get_portfolio` no longer turns a failed bots read into "0 active bots".** It read a failed `GET /api/bots` as no bots, so a dead sign-in came back as a normal-looking portfolio. Any failure of that read now fails the call with its error (`AUTH_EXPIRED` for a 401); the `tradestaq://portfolio` resource reports it as its `error`.
+- `get_candles` without an `exchange` stops at a refused sign-in (`AUTH_EXPIRED`) instead of falling back to the public Binance feed, whose request would be refused too.
 - **`search_markets` works with a platform name.** It put the `exchange` value into `/api/exchanges/<exchange>/markets` as it was, but that route takes only an account ID, so a platform name such as `"bybit"` got a 404.
   - It now takes an account ID from `list_exchanges` (sent unchanged, with no extra call), or a platform name, account label or exchange slug. A name is looked up in your accounts and must match exactly one of them.
   - A name that matches several accounts (a paper and a live account on the same platform both answer to `"bybit"`) is refused with `EXCHANGE_AMBIGUOUS`. The error names each candidate's ID, label, platform and paper/live (up to 10), so the agent can pass the right ID. A name that matches none is refused with `EXCHANGE_NOT_FOUND`. Neither calls the markets route.
