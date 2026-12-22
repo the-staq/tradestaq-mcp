@@ -89,6 +89,17 @@ After adding the server, ask your AI assistant to sign in:
 
 There is no email/password sign-in. With `authenticate`, no credential enters the chat; `set_token` passes the token through the chat, so use it only where that is acceptable. The token is stored locally at `~/.tradestaq/mcp-config.json` with restricted permissions (0600). On the hosted server (`https://mcp.tradestaq.com/mcp`), authorize the TradeStaq connector in your MCP client instead; these tools are for local installs.
 
+### API base URL
+
+Tokens are only ever sent to the official TradeStaq API, `https://www.tradestaq.com` (the default; `https://tradestaq.com` is read as www). That holds wherever the base URL comes from: `TRADESTAQ_BASE_URL`, `baseUrl` in `~/.tradestaq/mcp-config.json` (also when edited by hand) or the `baseUrl` argument of `set_token`.
+
+- It is checked every time a token would be sent: API calls, token refreshes, `authenticate`, `check_auth`, and the page `connect_exchange` opens.
+- Any other scheme, host, port, path, query or user info is refused with `BASE_URL_NOT_ALLOWED`, and nothing is sent.
+- `set_token` with another `baseUrl` saves nothing.
+- A refresh token is only sent to the base URL it was issued for, and redirects are never followed.
+
+**Local development of TradeStaq itself:** set `TRADESTAQ_ALLOW_DEV_BASE_URL=1` in the MCP server's environment. Then `http://localhost` and `http://127.0.0.1` (any port; https too) are also allowed. Only the exact value `1` turns this on, and a tool argument cannot.
+
 ## Tools
 
 ### Auth
@@ -296,7 +307,7 @@ All tool errors return structured responses:
 }
 ```
 
-Error codes: `AUTH_EXPIRED`, `TIMEOUT`, `RATE_LIMITED`, `NETWORK_ERROR`, `HTTP_4xx`, `HTTP_5xx`.
+Error codes: `AUTH_EXPIRED`, `BASE_URL_NOT_ALLOWED`, `TIMEOUT`, `RATE_LIMITED`, `NETWORK_ERROR`, `HTTP_4xx`, `HTTP_5xx`.
 
 `AUTH_EXPIRED` means there is no sign-in, or the API refused it with HTTP 401 (expired or revoked; a local install first tries one automatic token refresh when it holds a refresh token). Sign in again with `authenticate` or `set_token` (on the hosted server: re-authorize the connector). A 401 that carries its own code is not a sign-in problem and keeps that code: `auth_error` or `credential_unreadable` (from `search_markets` or `get_price`) means the exchange's API key was refused.
 
@@ -305,6 +316,7 @@ Error codes: `AUTH_EXPIRED`, `TIMEOUT`, `RATE_LIMITED`, `NETWORK_ERROR`, `HTTP_4
 - Credentials never enter AI conversation history
 - OAuth PKCE flow with browser-based authentication
 - Token stored with 0600 file permissions
+- Tokens are only sent to the official TradeStaq API (see [API base URL](#api-base-url)); redirects are never followed
 - Localhost-only OAuth callbacks
 - `deploy_bot`, `stop_bot`, `close_position`, and `follow_trader` are destructive operations (AI confirms with user)
 

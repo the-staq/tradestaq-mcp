@@ -32,6 +32,7 @@ beforeEach(() => {
     baseUrl: 'https://www.tradestaq.com',
     refreshToken: 'tsr_refresh_1',
     oauthClientId: 'tsc_abc',
+    oauthClientIdForBaseUrl: 'https://www.tradestaq.com',
     oauthClientRefreshCapable: true,
     tokenExpiresAt: Date.now() + 60 * 1000, // ~1 min left → within the 5-min skew
     refreshExpiresAt: Date.now() + 30 * 24 * 3600 * 1000,

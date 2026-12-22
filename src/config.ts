@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import { DEFAULT_BASE_URL, normalizeBaseUrl } from './base-url.js'
 
 export interface McpConfig {
   token?: string
@@ -32,23 +33,10 @@ export function configFilePath(): string {
   return CONFIG_FILE
 }
 
-// The apex host (tradestaq.com) 301-redirects to www, and fetch/undici strips
-// the Authorization header on that cross-origin redirect — so an apex baseUrl
-// authenticates fine at the OAuth layer but every subsequent API call reaches
-// the upstream with no bearer and 401s ("authenticated, but every tool fails").
-// Force www so API calls stay same-origin and the bearer survives. Mirrors the
-// www-forcing in the site's .well-known/oauth-* routes; a stray apex value from
-// ANY source (stale config file, env override, user input) can no longer strip
-// auth. Non-apex hosts (staging, self-hosted, custom) are left untouched.
-// Leading whitespace and any trailing run of whitespace and "/" are dropped too (so the result
-// is the same when normalized again): paths are appended as "/api/...", and "//api/..." gets a
-// redirect, which requests do not follow. The result can be empty (e.g. only spaces); callers
-// treat an empty base URL as none given (see baseUrlFrom).
-export function normalizeBaseUrl(url: string): string {
-  return url.trim().replace(/^https:\/\/tradestaq\.com/, 'https://www.tradestaq.com').replace(/[\s/]+$/u, '')
-}
-
-const DEFAULT_BASE_URL = 'https://www.tradestaq.com'
+// normalizeBaseUrl lives in base-url.ts with the allowlist of hosts a token may be sent to
+// (trustedApiOrigin); re-exported here for existing callers. The config keeps whatever base URL it
+// is given (normalized): whether a credential may go there is checked where it is sent.
+export { normalizeBaseUrl }
 
 /** The first of `candidates` that is a non-empty base URL once normalized, else the default. */
 function baseUrlFrom(...candidates: unknown[]): string {

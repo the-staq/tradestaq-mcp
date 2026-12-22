@@ -48,6 +48,7 @@ beforeEach(() => {
     refreshToken: 'tsr_valid',
     refreshExpiresAt: Date.now() + 29 * 24 * 3600e3,
     oauthClientId: 'tsc_client',
+    oauthClientIdForBaseUrl: 'https://www.tradestaq.com',
   }
 })
 

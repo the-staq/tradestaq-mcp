@@ -63,11 +63,16 @@ function testServer() {
 const origin = testServer()
 const elsewhere = testServer()
 
+// The test servers are on 127.0.0.1, which a token may only be sent to with the dev escape on.
+const savedDevEnv = process.env.TRADESTAQ_ALLOW_DEV_BASE_URL
 beforeAll(async () => {
+  process.env.TRADESTAQ_ALLOW_DEV_BASE_URL = '1'
   await origin.start()
   await elsewhere.start()
 })
 afterAll(() => {
+  if (savedDevEnv === undefined) delete process.env.TRADESTAQ_ALLOW_DEV_BASE_URL
+  else process.env.TRADESTAQ_ALLOW_DEV_BASE_URL = savedDevEnv
   origin.server.close()
   elsewhere.server.close()
 })
@@ -154,7 +159,7 @@ describe('api() and redirects', () => {
   })
 
   it('a token refresh answered with a redirect is not followed and keeps the stored tokens', async () => {
-    state.current = { baseUrl: origin.url, token: 'expired-access-token', tokenExpiresAt: Date.now() - 1000, refreshToken: 'stored-refresh-token', oauthClientId: 'client-1' }
+    state.current = { baseUrl: origin.url, token: 'expired-access-token', tokenExpiresAt: Date.now() - 1000, refreshToken: 'stored-refresh-token', oauthClientId: 'client-1', oauthClientIdForBaseUrl: origin.url }
     origin.handle((req, res) => {
       if (req.url === '/api/oauth/token') {
         res.writeHead(307, { Location: `${elsewhere.url}/api/oauth/token` })
@@ -171,21 +176,11 @@ describe('api() and redirects', () => {
     expect(state.current.refreshToken).toBe('stored-refresh-token')
   })
 
-  it('a session refresh answered with a redirect is not followed', async () => {
+  it('a token without a refresh token is sent as it is near its expiry: no other renewal request', async () => {
     state.current = { baseUrl: origin.url, token: 'session-access-token', tokenExpiresAt: Date.now() + 10 * 60 * 1000 }
-    origin.handle((req, res) => {
-      if (req.url === '/api/users/refresh-token') {
-        res.writeHead(308, { Location: `${elsewhere.url}/api/users/refresh-token` })
-        res.end()
-        return
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end('{"ok":true}')
-    })
     await expect(api('/api/bots')).resolves.toEqual({ ok: true })
-    expect(origin.requests.map((r) => `${r.method} ${r.url}`)).toEqual(['POST /api/users/refresh-token', 'GET /api/bots'])
+    expect(origin.requests.map((r) => `${r.method} ${r.url}`)).toEqual(['GET /api/bots'])
     expect(elsewhere.requests).toEqual([])
-    expect(saved.count).toBe(0)
   })
 })
 
